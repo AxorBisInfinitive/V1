@@ -127,18 +127,16 @@
     .expression svg { shape-rendering: geometricPrecision; }
     .svg-defs { position: absolute; }
 
-    .formula-actions {
+    .formula-actions, .codec-modes {
       position: fixed;
-      inset: 4px 16px auto auto;
+      inset-block-start: 4px;
       display: flex;
       gap: 4px;
     }
 
-    .number-format {
-      position: fixed;
-      inset: 4px auto auto 16px;
-      font: 600 14px/1 ui-monospace, Consolas, monospace;
-    }
+    .formula-actions { inset-inline-end: 16px; }
+    .codec-modes { inset-inline-start: 16px; }
+    .mode-toggle { font: 600 14px/1 ui-monospace, Consolas, monospace; }
 
     .formula-action {
       display: grid;
@@ -161,8 +159,8 @@
     .formula-action:focus-visible { outline: 1px solid currentColor; }
     .formula-action:disabled { color: #666; cursor: default; }
     .formula-action.failed { color: #ff9292; }
-    .number-format[aria-pressed="false"] { color: #999; }
-    .number-format[aria-pressed="true"] { box-shadow: inset 0 -2px 0 currentColor; }
+    .mode-toggle[aria-pressed="false"] { color: #999; }
+    .mode-toggle[aria-pressed="true"] { box-shadow: inset 0 -2px 0 currentColor; }
     .copy-check, .copied .copy-icon { display: none; }
     .copied .copy-check { display: inline; }
 
@@ -176,7 +174,7 @@
     @media (max-width: 600px), (pointer: coarse) {
       :root { --top: 58px; --gutter: 16px; }
       .formula-actions { inset-inline-end: 8px; }
-      .number-format { inset-inline-start: 8px; }
+      .codec-modes { inset-inline-start: 8px; }
       .formula-action { inline-size: 44px; block-size: 44px; }
     }
 
@@ -203,7 +201,7 @@
     <div class="touch-surface" aria-hidden="true"></div>
     <div class="plane" id="plane">
       <form class="entry" id="entry">
-        <input class="integer" id="integer" type="text" aria-label="&#25972;&#25968;&#25110;&#34920;&#36798;&#24335;"
+        <input class="integer" id="integer" type="text" aria-label="&#25972;&#25968;&#12289;&#34920;&#36798;&#24335;&#25110;&#26041;&#31243;"
                autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
         <span class="caret-mirror" id="caret-mirror" aria-hidden="true"></span>
         <span class="caret" id="caret" aria-hidden="true" hidden>_</span>
@@ -211,9 +209,14 @@
       <main class="expression" id="expression" aria-live="polite"></main>
     </div>
   </div>
-  <button class="formula-action number-format" id="hex-output" type="button" aria-pressed="false"
-          aria-label="&#35299;&#30721;&#32467;&#26524;&#20351;&#29992;&#21313;&#20845;&#36827;&#21046;"
-          title="&#35299;&#30721;&#32467;&#26524;&#20351;&#29992;&#21313;&#20845;&#36827;&#21046;">0x</button>
+  <div class="codec-modes">
+    <button class="formula-action mode-toggle" id="hex-output" type="button" aria-pressed="false"
+            aria-label="&#35299;&#30721;&#32467;&#26524;&#20351;&#29992;&#21313;&#20845;&#36827;&#21046;"
+            title="&#35299;&#30721;&#32467;&#26524;&#20351;&#29992;&#21313;&#20845;&#36827;&#21046;">0x</button>
+    <button class="formula-action mode-toggle" id="equation-output" type="button" aria-pressed="false"
+            aria-label="&#25972;&#25968;&#32534;&#30721;&#20026;&#26041;&#31243;"
+            title="&#25972;&#25968;&#32534;&#30721;&#20026;&#26041;&#31243;">=</button>
+  </div>
   <div class="formula-actions">
     <button class="formula-action" id="copy-latex" type="button" disabled
             aria-label="&#22797;&#21046; LaTeX" title="&#22797;&#21046; LaTeX">
@@ -242,8 +245,8 @@
 
     const R = String.raw;
     const LP = R`\left(`, RP = R`\right)`, ROW = R`\\`;
-    const E = 0, C = 1, A = 2, B = 3;
-    const RULES = [[], [], [], []];
+    const E = 0, C = 1, A = 2, B = 3, Q = 4;
+    const RULES = [[], [], [], [], []];
     const BY_NAME = new Map();
     const RESERVED = new Set([
       'piecewise', 'else', 'and', 'or', 'not', 'log', 'sqrt', 'cbrt',
@@ -327,6 +330,7 @@
     fixed('piecewise', E, [B, E], R`\begin{cases}`, ROW, R` & \text{otherwise}\end{cases}`);
     fixed('branches_more', B, [E, C, B], '', R` & \text{if }`, ROW, '');
     fixed('branches_one', B, [E, C], '', R` & \text{if }`, '');
+    fixed('equation', Q, [E, E], '', '=', '');
 
     const LETTER = /^[A-Za-z]$/;
     const DIGIT = /^[0-9]$/;
@@ -437,6 +441,7 @@
       numbers = new Lex('+-.0123456789e', [0, 1, 1, 0, 1, 0, 0, 1, 1], numberNext);
       variables = new Lex('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz', [0, 1], variableNext, RESERVED);
       counts = RULES.map(() => [0n]);
+      exprPrefix = [0n];
       sequences = new Map();
       built = 0;
 
@@ -444,10 +449,12 @@
         while (this.built < size) {
           const next = this.built + 1;
           for (const [sort, rules] of RULES.entries()) {
+            if (sort === Q) continue;
             let total = 0n;
             for (const rule of rules) total += this.countRule(rule, next);
             this.counts[sort].push(total);
           }
+          this.exprPrefix.push(this.exprPrefix[this.built] + this.counts[E][next]);
           this.built = next;
         }
       }
@@ -475,8 +482,9 @@
         return memo[size] = total;
       }
 
-      encodeTree(integer) {
+      encodeTree(integer, sort = E) {
         let rank = integer < 0n ? -2n * integer - 1n : 2n * integer;
+        if (sort === Q) return this.unrankEquation(rank);
         for (let size = 1; ; size++) {
           this.ensure(size);
           const roots = this.rootCount(size);
@@ -487,6 +495,52 @@
 
       rootCount(size) {
         return this.counts[E][size] - this.numbers.count(size);
+      }
+
+      // Group ordered pairs by their larger side, with balanced pairs first
+      // and the two orientations of each unbalanced pair adjacent.
+      unrankEquation(rank) {
+        for (let size = 1; ; size++) {
+          this.ensure(size);
+          const large = this.counts[E][size];
+          const shell = large * (this.exprPrefix[size] + this.exprPrefix[size - 1]);
+          if (rank >= shell) {
+            rank -= shell;
+            continue;
+          }
+          const balanced = large * large;
+          if (rank < balanced)
+            return node('equation', this.unrank(E, size, rank / large), this.unrank(E, size, rank % large));
+          rank -= balanced;
+          for (let smallSize = size - 1; smallSize >= 1; smallSize--) {
+            const small = this.counts[E][smallSize];
+            const block = 2n * large * small;
+            if (rank >= block) {
+              rank -= block;
+              continue;
+            }
+            const pair = rank / 2n;
+            const larger = this.unrank(E, size, pair / small);
+            const smaller = this.unrank(E, smallSize, pair % small);
+            return rank % 2n === 0n ? node('equation', larger, smaller) : node('equation', smaller, larger);
+          }
+          throw new RangeError('Equation shell count mismatch');
+        }
+      }
+
+      rankEquation([a, b]) {
+        const left = this.rank(a), right = this.rank(b);
+        const size = Math.max(left.size, right.size);
+        const prior = this.exprPrefix[size - 1];
+        const base = prior * prior;
+        const large = this.counts[E][size];
+        if (left.size === right.size) return base + left.index * large + right.index;
+        const swapped = left.size < right.size;
+        const larger = swapped ? right : left, smaller = swapped ? left : right;
+        const skipped = prior - this.exprPrefix[smaller.size];
+        const offset = large * large + 2n * large * skipped;
+        const pair = larger.index * this.counts[E][smaller.size] + smaller.index;
+        return base + offset + 2n * pair + (swapped ? 1n : 0n);
       }
 
       unrank(sort, size, rank, root = false) {
@@ -526,9 +580,14 @@
       }
 
       decodeTree(tree) {
-        const { size, index } = this.rank(tree, true);
-        let rank = index;
-        for (let k = 1; k < size; k++) rank += this.rootCount(k);
+        let rank;
+        if (tree.rule.sort === Q) {
+          rank = this.rankEquation(tree.children);
+        } else {
+          const { size, index } = this.rank(tree, true);
+          rank = index;
+          for (let k = 1; k < size; k++) rank += this.rootCount(k);
+        }
         return rank % 2n === 0n ? rank / 2n : -(rank / 2n) - 1n;
       }
 
@@ -652,9 +711,11 @@
         case 'neg': return '-' + at(a, UNARY, tex);
         case 'postfix_factorial': return factorialBase(a, tex) + '!';
         case 'double_factorial': return factorialBase(a, tex) + '!!';
+        case 'equation':
         case 'eq': {
           const left = tex(a);
-          return parens(left + (left.endsWith('!') ? ' =' : '=') + tex(b));
+          const relation = left + (left.endsWith('!') ? ' =' : '=') + tex(b);
+          return rule.sort === Q ? relation : parens(relation);
         }
         case 'root': {
           if (a.rule === NUMBER && a.literal === '3') return R`\operatorname{root}` + parens('3,' + tex(b));
@@ -888,7 +949,8 @@
       }
 
       parse() {
-        const tree = this.expression(0);
+        let tree = this.expression(0);
+        if (this.take('=')) tree = node('equation', tree, this.expression(0));
         this.need('EOF');
         return tree;
       }
@@ -1138,24 +1200,26 @@
       }
     }
 
-    function parseExpression(text) {
+    function parseFormula(text) {
       // Java gives exact historical encodings precedence over conventional notation.
-      const legacy = new LegacyTexParser(text).parse(E, 0);
+      const parser = new LegacyTexParser(text);
+      let legacy = parser.parse(E, 0);
+      if (legacy?.[1] !== text.length) legacy = parser.parse(Q, 0);
       return legacy?.[1] === text.length && legacyTex(legacy[0]) === text
         ? legacy[0] : new TexParser(text).parse();
     }
 
     const codec = new Codec();
-    self.onmessage = ({ data }) => {
-      const numeric = INTEGER.exec(stripTex(data).replace(/^\u2212/, '-'));
+    self.onmessage = ({ data: { text, equation } }) => {
+      const numeric = INTEGER.exec(stripTex(text).replace(/^\u2212/, '-'));
       const decoding = !numeric;
       try {
         if (decoding) {
-          self.postMessage({ integer: codec.decodeTree(parseExpression(data)).toString() });
+          self.postMessage({ integer: codec.decodeTree(parseFormula(text)).toString() });
         } else {
           const [, sign, digits] = numeric;
           const magnitude = BigInt(digits);
-          const tree = codec.encodeTree(sign === '-' ? -magnitude : magnitude);
+          const tree = codec.encodeTree(sign === '-' ? -magnitude : magnitude, equation ? Q : E);
           const latex = canonicalTex(tree);
           self.postMessage({ latex, display: latex.includes(R`\sqrt[`) ? displayTex(tree) : latex });
         }
@@ -1203,6 +1267,7 @@
     const caretRange = document.createRange();
     const expression = document.querySelector('#expression');
     const hexToggle = document.querySelector('#hex-output');
+    const equationToggle = document.querySelector('#equation-output');
     const copyLatex = document.querySelector('#copy-latex');
     const download = document.querySelector('#download');
     const copyTitle = copyLatex.title;
@@ -1214,7 +1279,7 @@
     let worker;
     let calculating = false, submission = 0, clearedAt = 0;
     let displayedFormula, exporting = false, copyFeedback;
-    let hexOutput = false;
+    let hexOutput = false, equationOutput = false;
     const view = { x: 0, y: 0, zoom: 0 };
     const panTarget = { x: 0, y: 0 };
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -1849,6 +1914,11 @@
       if (displayedFormula?.integer !== undefined) renderInteger(displayedFormula.integer);
     });
 
+    equationToggle.addEventListener('click', () => {
+      equationOutput = !equationOutput;
+      equationToggle.setAttribute('aria-pressed', String(equationOutput));
+    });
+
     async function renderFormula({ latex, display }, revision) {
       let content;
       try {
@@ -1937,7 +2007,7 @@
         worker ??= startWorker();
         calculating = true;
         setPending(true);
-        worker.postMessage(input.value);
+        worker.postMessage({ text: input.value, equation: equationOutput });
       } catch (error) {
         showError(error);
       }
