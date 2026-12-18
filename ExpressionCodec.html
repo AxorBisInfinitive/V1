@@ -134,6 +134,12 @@
       gap: 4px;
     }
 
+    .number-format {
+      position: fixed;
+      inset: 4px auto auto 16px;
+      font: 600 14px/1 ui-monospace, Consolas, monospace;
+    }
+
     .formula-action {
       display: grid;
       place-items: center;
@@ -155,6 +161,8 @@
     .formula-action:focus-visible { outline: 1px solid currentColor; }
     .formula-action:disabled { color: #666; cursor: default; }
     .formula-action.failed { color: #ff9292; }
+    .number-format[aria-pressed="false"] { color: #999; }
+    .number-format[aria-pressed="true"] { box-shadow: inset 0 -2px 0 currentColor; }
     .copy-check, .copied .copy-icon { display: none; }
     .copied .copy-check { display: inline; }
 
@@ -168,6 +176,7 @@
     @media (max-width: 600px), (pointer: coarse) {
       :root { --top: 58px; --gutter: 16px; }
       .formula-actions { inset-inline-end: 8px; }
+      .number-format { inset-inline-start: 8px; }
       .formula-action { inline-size: 44px; block-size: 44px; }
     }
 
@@ -202,6 +211,9 @@
       <main class="expression" id="expression" aria-live="polite"></main>
     </div>
   </div>
+  <button class="formula-action number-format" id="hex-output" type="button" aria-pressed="false"
+          aria-label="&#35299;&#30721;&#32467;&#26524;&#20351;&#29992;&#21313;&#20845;&#36827;&#21046;"
+          title="&#35299;&#30721;&#32467;&#26524;&#20351;&#29992;&#21313;&#20845;&#36827;&#21046;">0x</button>
   <div class="formula-actions">
     <button class="formula-action" id="copy-latex" type="button" disabled
             aria-label="&#22797;&#21046; LaTeX" title="&#22797;&#21046; LaTeX">
@@ -320,7 +332,7 @@
     const DIGIT = /^[0-9]$/;
     const NUM = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:e[+-]?(?:0|[1-9][0-9]*))?$/;
     const VAR = /^[A-Za-z][A-Za-z0-9_]*$/;
-    const INTEGER = /^[+-]?[0-9]+$/;
+    const INTEGER = /^([+-]?)([0-9]+|0x[0-9a-f]+)$/i;
     const WHITESPACE = /[\t-\r\x1c-\x20\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]/;
     const EDGE_SPACE = new RegExp(`^${WHITESPACE.source}+|${WHITESPACE.source}+$`, 'g');
     const stripTex = text => text.replace(EDGE_SPACE, '');
@@ -1135,13 +1147,15 @@
 
     const codec = new Codec();
     self.onmessage = ({ data }) => {
-      const source = stripTex(data);
-      const decoding = !INTEGER.test(source);
+      const numeric = INTEGER.exec(stripTex(data).replace(/^\u2212/, '-'));
+      const decoding = !numeric;
       try {
         if (decoding) {
-          self.postMessage({ latex: codec.decodeTree(parseExpression(data)).toString(), integer: true });
+          self.postMessage({ integer: codec.decodeTree(parseExpression(data)).toString() });
         } else {
-          const tree = codec.encodeTree(BigInt(source));
+          const [, sign, digits] = numeric;
+          const magnitude = BigInt(digits);
+          const tree = codec.encodeTree(sign === '-' ? -magnitude : magnitude);
           const latex = canonicalTex(tree);
           self.postMessage({ latex, display: latex.includes(R`\sqrt[`) ? displayTex(tree) : latex });
         }
@@ -1188,6 +1202,7 @@
     const caretText = caretMirror.appendChild(document.createTextNode(''));
     const caretRange = document.createRange();
     const expression = document.querySelector('#expression');
+    const hexToggle = document.querySelector('#hex-output');
     const copyLatex = document.querySelector('#copy-latex');
     const download = document.querySelector('#download');
     const copyTitle = copyLatex.title;
@@ -1199,6 +1214,7 @@
     let worker;
     let calculating = false, submission = 0, clearedAt = 0;
     let displayedFormula, exporting = false, copyFeedback;
+    let hexOutput = false;
     const view = { x: 0, y: 0, zoom: 0 };
     const panTarget = { x: 0, y: 0 };
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -1557,8 +1573,9 @@
 
     function resetCopyFeedback() {
       clearTimeout(copyFeedback);
-      copyLatex.title = copyTitle;
-      copyLatex.setAttribute('aria-label', copyTitle);
+      const label = displayedFormula?.integer !== undefined ? '\u590d\u5236\u6570\u5b57' : copyTitle;
+      copyLatex.title = label;
+      copyLatex.setAttribute('aria-label', label);
       copyLatex.classList.remove('copied', 'failed');
     }
 
@@ -1608,7 +1625,7 @@
         console.error(error);
       }
       if (displayedFormula !== formula) return;
-      const label = copied ? '\u5df2\u590d\u5236 LaTeX' : '\u590d\u5236\u5931\u8d25\uff0c\u8bf7\u91cd\u8bd5';
+      const label = copied ? '\u5df2\u590d\u5236' : '\u590d\u5236\u5931\u8d25\uff0c\u8bf7\u91cd\u8bd5';
       copyLatex.title = label;
       copyLatex.setAttribute('aria-label', label);
       copyLatex.classList.toggle('copied', copied);
@@ -1804,30 +1821,50 @@
       return svg;
     }
 
-    async function renderFormula({ latex, display, integer }, revision) {
+    function displayResult(content, latex, integer) {
+      expression.removeAttribute('title');
+      expression.replaceChildren(content);
+      const svg = expression.querySelector('svg');
+      setDisplayedFormula({ svg, latex, integer });
+      fitViewBounds();
+    }
+
+    function renderInteger(integer) {
+      const negative = integer.startsWith('-');
+      const magnitude = negative ? integer.slice(1) : integer;
+      const text = hexOutput ? `${negative ? '-' : ''}0x${BigInt(magnitude).toString(16)}` : integer;
       let content;
       try {
-        if (integer) {
-          content = integerSvg(latex);
-        } else {
-          const mathJax = await mathJaxReady;
-          if (revision !== submission) return;
-          const formula = await mathJax.tex2svgPromise(display, { display: true });
-          if (!formula.querySelector('svg') || formula.querySelector('[data-mml-node="merror"]'))
-            throw new Error('MathJax could not render the formula');
-          content = formula;
-        }
+        content = integerSvg(text);
+      } catch (error) {
+        console.warn(error);
+        content = text;
+      }
+      displayResult(content, text, integer);
+    }
+
+    hexToggle.addEventListener('click', () => {
+      hexOutput = !hexOutput;
+      hexToggle.setAttribute('aria-pressed', String(hexOutput));
+      if (displayedFormula?.integer !== undefined) renderInteger(displayedFormula.integer);
+    });
+
+    async function renderFormula({ latex, display }, revision) {
+      let content;
+      try {
+        const mathJax = await mathJaxReady;
+        if (revision !== submission) return;
+        const formula = await mathJax.tex2svgPromise(display, { display: true });
+        if (!formula.querySelector('svg') || formula.querySelector('[data-mml-node="merror"]'))
+          throw new Error('MathJax could not render the formula');
+        content = formula;
       } catch (error) {
         if (revision !== submission) return;
         console.warn(error);
         content = latex;
       }
       if (revision !== submission) return;
-      expression.removeAttribute('title');
-      expression.replaceChildren(content);
-      const svg = expression.querySelector('svg');
-      setDisplayedFormula({ svg, latex });
-      fitViewBounds();
+      displayResult(content, latex);
       setPending(false);
     }
 
@@ -1860,7 +1897,12 @@
           showError(data.error, data.decoding);
           return;
         }
-        renderFormula(data, submission);
+        if (data.integer !== undefined) {
+          renderInteger(data.integer);
+          setPending(false);
+        } else {
+          renderFormula(data, submission);
+        }
       };
       current.onerror = event => {
         if (worker !== current) return;
