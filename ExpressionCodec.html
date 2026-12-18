@@ -158,6 +158,7 @@
     }
     .formula-action:focus-visible { outline: 1px solid currentColor; }
     .formula-action:disabled { color: #666; cursor: default; }
+    .formula-action[hidden] { display: none; }
     .formula-action.failed { color: #ff9292; }
     .mode-toggle[aria-pressed="false"] { color: #999; }
     .mode-toggle[aria-pressed="true"] { box-shadow: inset 0 -2px 0 currentColor; }
@@ -216,6 +217,15 @@
     <button class="formula-action mode-toggle" id="equation-output" type="button" aria-pressed="false"
             aria-label="&#25972;&#25968;&#32534;&#30721;&#20026;&#26041;&#31243;"
             title="&#25972;&#25968;&#32534;&#30721;&#20026;&#26041;&#31243;">=</button>
+    <button class="formula-action" id="open-grammar" type="button" hidden
+            aria-label="&#36873;&#25321;&#25991;&#27861;&#25991;&#20214;" title="&#36873;&#25321;&#25991;&#27861;&#25991;&#20214;">
+      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none"
+           stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"></path>
+        <path d="M14 2v6h6M8 13h8m-8 4h6"></path>
+      </svg>
+    </button>
+    <input id="grammar-file" type="file" accept=".txt,text/plain" hidden>
   </div>
   <div class="formula-actions">
     <button class="formula-action" id="copy-latex" type="button" disabled
@@ -244,93 +254,15 @@
     'use strict';
 
     const R = String.raw;
-    const LP = R`\left(`, RP = R`\right)`, ROW = R`\\`;
+    const LP = R`\left(`, RP = R`\right)`;
     const E = 0, C = 1, A = 2, B = 3, Q = 4;
     const RULES = [[], [], [], [], []];
     const BY_NAME = new Map();
-    const RESERVED = new Set([
-      'piecewise', 'else', 'and', 'or', 'not', 'log', 'sqrt', 'cbrt',
-      'abs', 'floor', 'ceil', 'binomial', 'min', 'max',
-    ]);
-
-    const NUMBER = { name: 'number', sort: E };
-    const VARIABLE = { name: 'variable', sort: E };
-    RULES[E].push(NUMBER, VARIABLE);
-
-    function fixed(name, sort, children, ...parts) {
-      const weight = sort === E && children.length === 1 ? 2 : 1;
-      const rule = { name, sort, weight, children, parts };
-      RULES[sort].push(rule);
-      BY_NAME.set(name, rule);
-    }
-
-    function constant(name, tex) {
-      fixed(name, E, [], tex);
-      RESERVED.add(name);
-    }
-
-    function fn(name, tex, arity) {
-      const parts = Array(arity + 1).fill(',');
-      parts[0] = tex + LP;
-      parts[arity] = RP;
-      fixed(name, E, Array(arity).fill(E), ...parts);
-      RESERVED.add(name);
-    }
-
-    function named(name, arity) {
-      fn(name, R`\operatorname{${name.replaceAll('_', R`\_`)}}`, arity);
-    }
-
-    // Production order and literal alphabets are part of the Java rank format.
-    constant('e', 'e');
-    constant('pi', R`\pi`);
-    constant('phi', R`\varphi`);
-    constant('euler_gamma', R`\gamma`);
-    constant('catalan', 'G');
-    fixed('add', E, [E, E], LP, '+', RP);
-    fixed('sub', E, [E, E], LP, '-', RP);
-    fixed('mul', E, [E, E], LP, R`\cdot `, RP);
-    fixed('div', E, [E, E], R`\frac{`, '}{', '}');
-    fixed('pow', E, [E, E], '{', '}^{', '}');
-    fixed('pos', E, [E], '+' + LP, RP);
-    fixed('neg', E, [E], '-' + LP, RP);
-    fixed('postfix_factorial', E, [E], LP, RP + '!');
-    fn('exp', R`\exp`, 1);
-    fn('ln', R`\ln`, 1);
-    fixed('log', E, [E, E], R`\log_{`, '}' + LP, RP);
-    fixed('sqrt', E, [E], R`\sqrt{`, '}');
-    fixed('cbrt', E, [E], R`\sqrt[3]{`, '}');
-    fn('root', R`\operatorname{root}`, 2);
-    for (const name of ['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'coth'])
-      fn(name, '\\' + name, 1);
-    named('sech', 1);
-    named('csch', 1);
-    for (const name of ['asin', 'acos', 'atan', 'acot', 'asec', 'acsc', 'asinh', 'acosh', 'atanh', 'acoth', 'asech', 'acsch'])
-      named(name, 1);
-    named('atan2', 2);
-    fixed('abs', E, [E], R`\left\lvert `, R`\right\rvert`);
-    fixed('floor', E, [E], R`\left\lfloor `, R`\right\rfloor`);
-    fixed('ceil', E, [E], R`\left\lceil `, R`\right\rceil`);
-    for (const name of ['sign', 'round', 'trunc', 'frac', 'factorial', 'double_factorial', 'gamma', 'zeta', 'erf',
-      'erfc', 'digamma', 'airy_ai', 'airy_bi', 'elliptic_k', 'elliptic_e'])
-      named(name, 1);
-    for (const name of ['mod', 'beta', 'lambertw', 'polygamma', 'besselj', 'bessely', 'besseli', 'besselk', 'polylog'])
-      named(name, 2);
-    named('clamp', 3);
-    fixed('binomial', E, [E, E], R`\binom{`, '}{', '}');
-    fixed('min', E, [A], R`\min` + LP, RP);
-    fixed('max', E, [A], R`\max` + LP, RP);
-    fixed('args_more', A, [E, A], '', ',', '');
-    fixed('args_one', A, [E], '', '');
-    for (const [name, tex] of [['lt', '<'], ['le', R`\le `], ['gt', '>'], ['ge', R`\ge `], ['eq', '='], ['ne', R`\ne `]])
-      fixed(name, C, [E, E], LP, tex, RP);
-    fixed('and', C, [C, C], LP, R`\land `, RP);
-    fixed('or', C, [C, C], LP, R`\lor `, RP);
-    fixed('not', C, [C], R`\neg ` + LP, RP);
-    fixed('piecewise', E, [B, E], R`\begin{cases}`, ROW, R` & \text{otherwise}\end{cases}`);
-    fixed('branches_more', B, [E, C, B], '', R` & \text{if }`, ROW, '');
-    fixed('branches_one', B, [E, C], '', R` & \text{if }`, '');
-    fixed('equation', Q, [E, E], '', '=', '');
+    const RESERVED = new Set();
+    const CALL_ALIASES = new Map(), CONSTANTS = new Map();
+    const INFIX_COMMANDS = new Map();
+    const GREEK_VARIABLES = new Map(), GREEK = new Map();
+    let NUMBER, VARIABLE;
 
     const LETTER = /^[A-Za-z]$/;
     const DIGIT = /^[0-9]$/;
@@ -343,7 +275,161 @@
     const validVariable = name => VAR.test(name) && !RESERVED.has(name);
     const number = literal => ({ rule: NUMBER, literal });
     const variable = literal => ({ rule: VARIABLE, literal });
-    const node = (name, ...children) => ({ rule: BY_NAME.get(name), children });
+    const constantLetter = token => {
+      const spelling = token.startsWith('K:') && BY_NAME.get(token.slice(2)).parts[0];
+      return spelling && LETTER.test(spelling) ? spelling : null;
+    };
+    function node(name, ...children) {
+      const rule = BY_NAME.get(name);
+      if (!rule || children.length !== rule.children.length
+          || children.some((child, i) => child.rule.sort !== rule.children[i]))
+        throw new SyntaxError(`Unavailable production: ${name}`);
+      return { rule, children };
+    }
+
+    const requireGrammar = (valid, message) => {
+      if (!valid) throw new SyntaxError(message);
+    };
+    const CONSTANT_SPELLING = /^(?:\\[A-Za-z]+|[\u0080-\ud7ff\ue000-\uffff]|[A-Za-z])$/;
+    const unaryProfiles = new Set(['positive', 'negative', 'factorial', 'double-factorial']);
+    const binaryProfiles = new Set(['add', 'sub', 'product', 'power', 'equality', 'radical']);
+
+    function bind(map, key, name) {
+      requireGrammar(key && !map.has(key), `Duplicate or empty spelling: ${key}`);
+      map.set(key, name);
+    }
+
+    function template(text, arity) {
+      const parts = text.split('@');
+      requireGrammar(parts.length === arity + 1, 'Wrong number of template slots');
+      return parts;
+    }
+
+    function loadRule(fields) {
+      const [type, name, rawWeight, form, flag, childTypes, legacy, output, spellings] = fields;
+      requireGrammar((fields.length === 8 || fields.length === 9) && /^[ECABQ]$/.test(type)
+        && /^[a-z][a-z0-9_]*$/.test(name) && /^(?:0|[1-9][0-9]*)$/.test(rawWeight), 'Invalid rule columns');
+      const sort = 'ECABQ'.indexOf(type), weight = Number(rawWeight);
+      const infix = /^infix:([1-9][0-9]?)$/.exec(form);
+      const syntax = infix ? 'infix' : form, binding = infix ? Number(infix[1]) : 0;
+      const children = childTypes === '-' ? [] : [...childTypes].map(type => 'ECABQ'.indexOf(type));
+      requireGrammar(children.every(child => child >= 0 && child !== Q) && (sort === Q) === (name === 'equation')
+        && (sort !== Q || childTypes === 'EE'), 'Equation must be a top-level pair');
+      const literal = syntax === 'number' || syntax === 'variable';
+      requireGrammar(literal || ['structural', 'constant', 'call', 'variadic', 'infix'].includes(syntax), `Unknown syntax: ${syntax}`);
+      requireGrammar(flag === '-' || flag === 'reserved', 'Unknown rule flag');
+      requireGrammar(literal
+        ? weight === 0 && sort === E && name === syntax && children.length === 0 && legacy === '-' && output === '-' && flag === '-'
+        : weight > 0 && weight <= 2147483647 && name !== 'number' && name !== 'variable',
+      'Invalid literal or production weight');
+      requireGrammar((syntax !== 'constant' || sort === E && children.length === 0)
+        && (syntax !== 'call' || sort === E && children.length > 0 && children.every(child => child === E))
+        && (syntax !== 'variadic' || sort === E && childTypes === 'A')
+        && (syntax !== 'infix' || sort === E && childTypes === 'EE' && binding >= 1 && binding <= 29),
+      `Invalid children for ${syntax}`);
+      const parts = literal ? [] : template(legacy, children.length);
+      const profile = output.startsWith('!') ? output.slice(1) : '';
+      if (output.startsWith('!')) {
+        const arity = unaryProfiles.has(profile) ? 1 : binaryProfiles.has(profile) ? 2 : -1;
+        requireGrammar(arity === children.length && children.every(child => child === E), `Invalid render profile: ${profile}`);
+      }
+      const modern = output === '-' || profile ? parts : template(output, children.length);
+      if (syntax === 'infix') {
+        const operator = stripTex(modern[1]);
+        requireGrammar(spellings === undefined && !profile && !modern[0] && !modern[2] && /^\\[A-Za-z]+$/.test(operator),
+          'Expected infix template @\\command @');
+        bind(INFIX_COMMANDS, operator.slice(1), name);
+      }
+      const rule = { name, sort, weight, children, parts, modern, profile, syntax, binding };
+      bind(BY_NAME, name, rule);
+      RULES[sort].push(rule);
+      if (flag === 'reserved') {
+        requireGrammar(!RESERVED.has(name), `Duplicate reserved identifier: ${name}`);
+        RESERVED.add(name);
+      }
+      if (syntax === 'constant') {
+        requireGrammar(CONSTANT_SPELLING.test(legacy) && output === '-', 'Invalid constant spelling');
+        bind(CONSTANTS, legacy, name);
+      }
+      const aliases = syntax === 'constant' ? CONSTANTS
+        : syntax === 'call' || syntax === 'variadic' ? CALL_ALIASES : null;
+      if (aliases === CALL_ALIASES) bind(aliases, name, name);
+      if (spellings !== undefined) {
+        requireGrammar(aliases, 'Aliases require a constant or call');
+        for (const alias of spellings.split(',')) {
+          requireGrammar((aliases === CONSTANTS ? CONSTANT_SPELLING : VAR).test(alias), `Invalid alias: ${alias}`);
+          bind(aliases, alias, name);
+        }
+      }
+    }
+
+    function loadGrammar(text) {
+      for (const rules of RULES) rules.length = 0;
+      for (const table of [BY_NAME, RESERVED, CALL_ALIASES, CONSTANTS, INFIX_COMMANDS, GREEK_VARIABLES, GREEK]) table.clear();
+      let header = false;
+      text.replace(/^\ufeff/, '').split(/\r\n?|\n/).forEach((line, index) => {
+        if (!stripTex(line) || stripTex(line).startsWith('#')) return;
+        try {
+          const fields = line.split('\t');
+          if (!header) {
+            requireGrammar(line === 'grammar\t1', 'Expected grammar version 1');
+            header = true;
+          } else if (fields[0] === 'greek') {
+            const [, command, name] = fields;
+            requireGrammar(fields.length === 3 && /^[A-Za-z]+$/.test(command) && VAR.test(name), 'Invalid variable spelling');
+            bind(GREEK_VARIABLES, command, name);
+            bind(GREEK, name, '\\' + command);
+          } else if (fields[0] === 'reserve') {
+            requireGrammar(fields.length === 2 && VAR.test(fields[1]) && !RESERVED.has(fields[1]),
+              'Invalid or duplicate reserved identifier');
+            RESERVED.add(fields[1]);
+          } else {
+            loadRule(fields);
+          }
+        } catch (error) {
+          throw new SyntaxError(`Line ${index + 1}: ${error.message}`);
+        }
+      });
+      NUMBER = BY_NAME.get('number');
+      VARIABLE = BY_NAME.get('variable');
+      requireGrammar(header && NUMBER && VARIABLE && RULES[Q].length === 1, 'Missing number, variable, or equation');
+      for (const name of GREEK.keys()) requireGrammar(!RESERVED.has(name), `Reserved variable spelling: ${name}`);
+      const checkSpelling = (spelling, expected) => {
+        const tokens = new TexLexer(spelling).lex();
+        requireGrammar(tokens.length === 2 && tokens[0][0] === expected, `Conflicting spelling: ${spelling}`);
+      };
+      for (const [spelling, name] of CONSTANTS) checkSpelling(spelling, 'K:' + name);
+      for (const [spelling, name] of GREEK_VARIABLES) checkSpelling('\\' + spelling, 'V:' + name);
+      for (const [spelling, name] of INFIX_COMMANDS) {
+        requireGrammar(!CALL_ALIASES.has(spelling), `Conflicting infix command: ${spelling}`);
+        checkSpelling('\\' + spelling, 'INFIX:' + name);
+      }
+      for (const [spelling, name] of CALL_ALIASES)
+        checkSpelling(R`\operatorname{${spelling.replaceAll('_', R`\_`)}}`, 'F:' + name);
+      const requireProduction = (name, sort, children) => {
+        const rule = BY_NAME.get(name);
+        requireGrammar(rule?.sort === sort && rule.children.length === children.length
+          && rule.children.every((child, i) => child === children[i]), `Missing or invalid production: ${name}`);
+      };
+      if (RULES[E].some(rule => rule.syntax === 'variadic')) {
+        requireProduction('args_one', A, [E]);
+        requireProduction('args_more', A, [E, A]);
+      }
+      if (BY_NAME.has('piecewise')) {
+        requireProduction('branches_one', B, [E, C]);
+        requireProduction('branches_more', B, [E, C, B]);
+      }
+      const productive = new Set();
+      let previous;
+      do {
+        previous = productive.size;
+        for (const rule of BY_NAME.values()) {
+          if (rule.children.every(child => productive.has(child))) productive.add(rule.sort);
+        }
+      } while (productive.size !== previous);
+      for (const rule of BY_NAME.values())
+        requireGrammar(rule.children.every(child => productive.has(child)), `Unproductive rule: ${rule.name}`);
+    }
 
     function numberNext(state, char) {
       const digit = DIGIT.test(char), nonzero = digit && char !== '0';
@@ -627,17 +713,10 @@
       }
     }
 
-    const GREEK = new Map([
-      'alpha', 'delta', 'epsilon', 'varepsilon', 'eta', 'theta', 'vartheta', 'iota', 'kappa', 'varkappa',
-      'lambda', 'mu', 'nu', 'xi', 'rho', 'varrho', 'sigma', 'varsigma', 'tau', 'upsilon', 'chi', 'omega',
-      'Delta', 'Theta', 'Lambda', 'Xi', 'Pi', 'Sigma', 'Upsilon', 'Phi', 'Psi', 'Omega',
-    ].map(name => [name, '\\' + name]));
-    GREEK.set('greek_beta', R`\beta`);
-
     const ADD = 10, MUL = 20, UNARY = 30, POW = 40, POSTFIX = 50;
     const PRECEDENCE = new Map([
-      ['add', ADD], ['sub', ADD], ['mul', MUL], ['pos', UNARY], ['neg', UNARY], ['pow', POW],
-      ['postfix_factorial', POSTFIX], ['double_factorial', POSTFIX],
+      ['add', ADD], ['sub', ADD], ['product', MUL], ['positive', UNARY], ['negative', UNARY], ['power', POW],
+      ['factorial', POSTFIX], ['double-factorial', POSTFIX],
     ]);
 
     function parens(tex) {
@@ -646,7 +725,8 @@
 
     function at(node, minimum, tex) {
       const rendered = tex(node);
-      return (PRECEDENCE.get(node.rule.name) ?? 60) < minimum ? parens(rendered) : rendered;
+      const precedence = node.rule.binding || (PRECEDENCE.get(node.rule.profile) ?? 60);
+      return precedence < minimum ? parens(rendered) : rendered;
     }
 
     function product(a, b, tex) {
@@ -661,25 +741,21 @@
     }
 
     function factorialBase(node, tex) {
-      const name = node.rule.name;
-      return name === 'postfix_factorial' || name === 'double_factorial' || scientific(node)
+      return node.rule.profile.endsWith('factorial') || scientific(node)
         ? parens(tex(node)) : at(node, POSTFIX, tex);
     }
 
     function additiveRight(node, tex) {
-      return node.rule.name === 'pos' || node.rule.name === 'neg' ? parens(tex(node)) : at(node, ADD + 1, tex);
+      return node.rule.profile === 'positive' || node.rule.profile === 'negative'
+        ? parens(tex(node)) : at(node, ADD + 1, tex);
     }
 
     function scientific(node) {
       return node.rule === NUMBER && node.literal.includes('e');
     }
 
-    function indexed(name, [index, argument], tex) {
-      return `${name}_{${tex(index)}}${parens(tex(argument))}`;
-    }
-
     function variableTex(value) {
-      if (value.length === 1 && value !== 'G') return value;
+      if (value.length === 1 && !CONSTANTS.has(value)) return value;
       if (GREEK.has(value)) return GREEK.get(value);
       const underscore = value.lastIndexOf('_');
       if (underscore > 0) {
@@ -699,50 +775,35 @@
       }
       if (rule === VARIABLE) return variableTex(literal);
       const [a, b] = children;
-      switch (rule.name) {
+      if (rule.binding)
+        return at(a, rule.binding, tex) + ' ' + stripTex(rule.modern[1]) + ' ' + at(b, rule.binding + 1, tex);
+      switch (rule.profile) {
         case 'add': return at(a, ADD, tex) + '+' + additiveRight(b, tex);
         case 'sub': return at(a, ADD, tex) + '-' + additiveRight(b, tex);
-        case 'mul': return product(a, b, tex);
-        case 'pow': {
+        case 'product': return product(a, b, tex);
+        case 'power': {
           const base = at(a, POW + 1, tex);
           return `${scientific(a) ? parens(base) : base}^{${tex(b)}}`;
         }
-        case 'pos': return '+' + at(a, UNARY, tex);
-        case 'neg': return '-' + at(a, UNARY, tex);
-        case 'postfix_factorial': return factorialBase(a, tex) + '!';
-        case 'double_factorial': return factorialBase(a, tex) + '!!';
-        case 'equation':
-        case 'eq': {
+        case 'positive': return '+' + at(a, UNARY, tex);
+        case 'negative': return '-' + at(a, UNARY, tex);
+        case 'factorial': return factorialBase(a, tex) + '!';
+        case 'double-factorial': return factorialBase(a, tex) + '!!';
+        case 'equality': {
           const left = tex(a);
           const relation = left + (left.endsWith('!') ? ' =' : '=') + tex(b);
           return rule.sort === Q ? relation : parens(relation);
         }
-        case 'root': {
+        case 'radical': {
           if (a.rule === NUMBER && a.literal === '3') return R`\operatorname{root}` + parens('3,' + tex(b));
           const index = tex(a);
           // Protect optional root indices containing another optional argument.
           const degree = groupRootIndex && index.includes(']') ? `{${index}}` : index;
           return R`\sqrt[${degree}]{${tex(b)}}`;
         }
-        case 'asin': return R`\arcsin` + parens(tex(a));
-        case 'acos': return R`\arccos` + parens(tex(a));
-        case 'atan': return R`\arctan` + parens(tex(a));
-        case 'gamma': return R`\Gamma` + parens(tex(a));
-        case 'zeta': return R`\zeta` + parens(tex(a));
-        case 'digamma': return R`\psi` + parens(tex(a));
-        case 'polygamma': return R`\psi^{(${tex(a)})}` + parens(tex(b));
-        case 'beta': return R`\operatorname{B}` + parens(tex(a) + ',' + tex(b));
-        case 'besselj': return indexed(R`\mathrm{J}`, children, tex);
-        case 'bessely': return indexed(R`\mathrm{Y}`, children, tex);
-        case 'besseli': return indexed(R`\mathrm{I}`, children, tex);
-        case 'besselk': return indexed(R`\mathrm{K}`, children, tex);
-        case 'lambertw': return indexed(R`\mathrm{W}`, children, tex);
-        case 'polylog': return indexed(R`\operatorname{Li}`, children, tex);
-        case 'airy_ai': return R`\operatorname{Ai}` + parens(tex(a));
-        case 'airy_bi': return R`\operatorname{Bi}` + parens(tex(a));
         default: {
-          let result = rule.parts[0];
-          for (let i = 0; i < children.length; i++) result += tex(children[i]) + rule.parts[i + 1];
+          let result = rule.modern[0];
+          for (let i = 0; i < children.length; i++) result += tex(children[i]) + rule.modern[i + 1];
           return result;
         }
       }
@@ -751,17 +812,10 @@
     const canonicalTex = node => render(node, canonicalTex, false);
     const displayTex = node => render(node, displayTex, true);
 
-    const GREEK_VARIABLES = new Map([...GREEK].map(([name, tex]) => [tex.slice(1), name]));
-    const FUNCTION_ALIASES = new Map(Object.entries({
-      arcsin: 'asin', arccos: 'acos', arctan: 'atan', arccot: 'acot', arcsec: 'asec', arccsc: 'acsc',
-      arsinh: 'asinh', arcsinh: 'asinh', arcosh: 'acosh', arccosh: 'acosh', artanh: 'atanh', arctanh: 'atanh',
-      Gamma: 'gamma', Beta: 'beta', B: 'beta', Ai: 'airy_ai', Bi: 'airy_bi',
-    }));
-    const functionAlias = name => FUNCTION_ALIASES.get(name) ?? name;
-    const OPERATORS = new Set(['add', 'sub', 'mul', 'div', 'pow', 'pos', 'neg', 'postfix_factorial', 'piecewise']);
+    const functionAlias = name => CALL_ALIASES.get(name) ?? name;
     function isCallable(name) {
       const rule = BY_NAME.get(name);
-      return rule?.sort === E && rule.children.length > 0 && !OPERATORS.has(name);
+      return rule?.syntax === 'call' || rule?.syntax === 'variadic';
     }
 
     const SIZED = new Set([
@@ -779,7 +833,7 @@
       lvert: 'LBAR', vert: '|', rvert: 'RBAR',
       lfloor: 'lfloor', rfloor: 'rfloor', lceil: 'lceil', rceil: 'rceil',
       lparen: '(', rparen: ')', lbrack: '[', rbrack: ']',
-      pi: 'K:pi', phi: 'K:phi', varphi: 'K:phi', gamma: 'K:euler_gamma', Gamma: 'F:gamma', psi: 'PSI',
+      psi: 'PSI',
       frac: 'FRAC', dfrac: 'FRAC', tfrac: 'FRAC', binom: 'BINOM', dbinom: 'BINOM', tbinom: 'BINOM',
       sqrt: 'SQRT', log: 'LOG', '\\': 'ROW',
     }));
@@ -787,7 +841,6 @@
     const UNICODE_TOKENS = new Map([
       ['\u2212', '-'], ['\u00d7', '*'], ['\u00b7', '*'], ['\u22c5', '*'], ['\u00f7', '/'],
       ['\u2264', '<='], ['\u2265', '>='], ['\u2260', '!='],
-      ['\u03c0', 'K:pi'], ['\u03c6', 'K:phi'], ['\u03d5', 'K:phi'], ['\u03b3', 'K:euler_gamma'],
       ['\u2227', 'AND'], ['\u2228', 'OR'], ['\u00ac', 'NOT'],
     ]);
     const SCI = /((?:0|[1-9][0-9]*)(?:\.[0-9]+)?)[\t-\r ]*\\times[\t-\r ]*10[\t-\r ]*\^[\t-\r ]*\{[\t-\r ]*([+-]?(?:0|[1-9][0-9]*))[\t-\r ]*\}/y;
@@ -868,8 +921,7 @@
           const name = this.groupText().replaceAll(R`\_`, '_');
           this.skipSpace();
           if (cmd === 'mathrm' && INDEXED.has(name) && text[this.p] === '_') return 'INDEX:' + INDEXED.get(name);
-          if (cmd !== 'mathit' && name === 'e') return 'K:e';
-          if (cmd !== 'mathit' && name === 'G') return 'K:catalan';
+          if (cmd !== 'mathit' && CONSTANTS.has(name)) return 'K:' + CONSTANTS.get(name);
           return 'V:' + name;
         }
         if (cmd === 'begin' || cmd === 'end') {
@@ -882,7 +934,9 @@
           if (name === 'otherwise' || name === 'else') return 'ELSE';
           throw this.error('Unsupported text: ' + name);
         }
+        if (CONSTANTS.has('\\' + cmd)) return 'K:' + CONSTANTS.get('\\' + cmd);
         if (GREEK_VARIABLES.has(cmd)) return 'V:' + GREEK_VARIABLES.get(cmd);
+        if (INFIX_COMMANDS.has(cmd)) return 'INFIX:' + INFIX_COMMANDS.get(cmd);
         const name = functionAlias(cmd);
         if (isCallable(name)) return 'F:' + name;
         throw this.error('Unsupported LaTeX command \\' + cmd);
@@ -905,14 +959,14 @@
             this.p = start + match[0].length;
             token = 'N:' + (sci ? `${sci[1]}e${sci[2]}` : normalizeNumber(match[0]));
           } else if (c === '\\') token = this.command();
-          else if (LETTER.test(c)) token = c === 'e' ? 'K:e' : c === 'G' ? 'K:catalan' : 'V:' + c;
+          else if (LETTER.test(c)) token = CONSTANTS.has(c) ? 'K:' + CONSTANTS.get(c) : 'V:' + c;
           else if ('<>!='.includes(c) && text[this.p] === '=') {
             this.p++;
             token = c === '=' ? '=' : c + '=';
           } else if ((c === '&' || c === '|') && text[this.p] === c) {
             this.p++;
             token = c === '&' ? 'AND' : 'OR';
-          } else token = UNICODE_TOKENS.get(c) ?? c;
+          } else token = UNICODE_TOKENS.get(c) ?? (CONSTANTS.has(c) ? 'K:' + CONSTANTS.get(c) : c);
           if (token !== undefined) tokens.push([token, start]);
         }
         tokens.push(['EOF', this.p]);
@@ -970,8 +1024,9 @@
           } else if (token === '^' && POW >= min) {
             this.p++;
             left = node('pow', left, this.script());
-          } else if (INFIX.has(token)) {
-            const [op, prec] = INFIX.get(token);
+          } else if (INFIX.has(token) || token.startsWith('INFIX:')) {
+            const rule = token.startsWith('INFIX:') ? BY_NAME.get(token.slice(6)) : null;
+            const [op, prec] = rule ? [rule.name, rule.binding] : INFIX.get(token);
             if (prec < min) break;
             this.p++;
             left = node(op, left, this.expression(prec + 1));
@@ -994,8 +1049,8 @@
 
       subscriptPart(token) {
         if (token.startsWith('N:') || token.startsWith('V:')) return token.slice(2);
-        if (token === 'K:e') return 'e';
-        if (token === 'K:catalan') return 'G';
+      const letter = constantLetter(token);
+      if (letter) return letter;
         if (token === '_') return token;
         throw this.error('Only identifier subscripts are representable');
       }
@@ -1028,8 +1083,8 @@
         if (token.startsWith('K:')) {
           this.p++;
           if (!this.take('_')) return node(token.slice(2));
-          if (token === 'K:e' || token === 'K:catalan')
-            return this.identifier((token === 'K:e' ? 'e' : 'G') + '_' + this.subscript());
+          const letter = constantLetter(token);
+          if (letter) return this.identifier(letter + '_' + this.subscript());
           throw this.error('This constant cannot carry an identifier subscript');
         }
         if (GROUPS.has(token)) return this.group();
@@ -1081,7 +1136,7 @@
           args.push(this.argument());
         }
         let result;
-        if (name === 'min' || name === 'max') {
+      if (rule.syntax === 'variadic') {
           let list = node('args_one', args.at(-1));
           for (let i = args.length - 2; i >= 0; i--) list = node('args_more', args[i], list);
           result = node(name, list);
@@ -1158,6 +1213,7 @@
       parse(sort, offset) {
         const memo = this.memo[sort];
         if (memo.has(offset)) return memo.get(offset);
+        memo.set(offset, null);
         for (const rule of RULES[sort]) {
           const result = this.parseRule(rule, offset);
           if (result) {
@@ -1165,7 +1221,6 @@
             return result;
           }
         }
-        memo.set(offset, null);
         return null;
       }
 
@@ -1209,11 +1264,20 @@
         ? legacy[0] : new TexParser(text).parse();
     }
 
-    const codec = new Codec();
-    self.onmessage = ({ data: { text, equation } }) => {
+    let codec;
+    self.onmessage = ({ data: { text, equation, grammar } }) => {
       const numeric = INTEGER.exec(stripTex(text).replace(/^\u2212/, '-'));
       const decoding = !numeric;
       try {
+        if (!codec) {
+          try {
+            loadGrammar(grammar);
+            codec = new Codec();
+          } catch (error) {
+            self.postMessage({ grammarError: error.message });
+            return;
+          }
+        }
         if (decoding) {
           self.postMessage({ integer: codec.decodeTree(parseFormula(text)).toString() });
         } else {
@@ -1268,11 +1332,16 @@
     const expression = document.querySelector('#expression');
     const hexToggle = document.querySelector('#hex-output');
     const equationToggle = document.querySelector('#equation-output');
+    const openGrammar = document.querySelector('#open-grammar');
+    const grammarFile = document.querySelector('#grammar-file');
     const copyLatex = document.querySelector('#copy-latex');
     const download = document.querySelector('#download');
     const copyTitle = copyLatex.title;
     const downloadTitle = download.title;
     const workerSource = new Blob([document.querySelector('#codec').textContent], { type: 'text/javascript' });
+    const grammarName = 'ExpressionCodec.grammar.txt';
+    const localPage = location.protocol === 'file:';
+    let selectedGrammar, grammarRequest;
     let inputLength = 0, inputRevision = 0;
     let composing = false;
     let caretFrame = 0, revealCaret = false;
@@ -1942,15 +2011,64 @@
       expression.setAttribute('aria-busy', String(value));
     }
 
-    function showError(error, decoding) {
+    function rejectResult(message, error) {
       calculating = false;
-      expression.textContent = decoding ? '\u65e0\u6cd5\u89e3\u7801' : '\u8ba1\u7b97\u5931\u8d25';
+      expression.textContent = message;
       expression.title = String(error);
       setDisplayedFormula(undefined);
       fitViewBounds();
       setPending(false);
       console.error(error);
     }
+
+    function showError(error, decoding) {
+      rejectResult(decoding ? '\u65e0\u6cd5\u89e3\u7801' : '\u8ba1\u7b97\u5931\u8d25', error);
+    }
+
+    function stopWorker() {
+      worker?.terminate();
+      worker = undefined;
+      calculating = false;
+    }
+
+    function clearResult() {
+      clearedAt = submission;
+      expression.removeAttribute('title');
+      expression.replaceChildren();
+      setDisplayedFormula(undefined);
+      fitViewBounds();
+      setPending(false);
+    }
+
+    function readGrammar(source) {
+      return source.arrayBuffer().then(bytes => new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    }
+
+    function getGrammar() {
+      if (grammarRequest) return grammarRequest;
+      const request = (localPage
+        ? selectedGrammar ? readGrammar(selectedGrammar) : Promise.reject(new Error(`Select ${grammarName}`))
+        : fetch(grammarName, { cache: 'no-cache' }).then(response => {
+          if (!response.ok) throw new Error(`${grammarName}: HTTP ${response.status}`);
+          return readGrammar(response);
+        })).catch(error => {
+          if (grammarRequest === request) grammarRequest = undefined;
+          throw error;
+        });
+      return grammarRequest = request;
+    }
+
+    openGrammar.hidden = !localPage;
+    openGrammar.addEventListener('click', () => grammarFile.click());
+    grammarFile.addEventListener('change', () => {
+      if (!grammarFile.files.length) return;
+      selectedGrammar = grammarFile.files[0];
+      grammarFile.value = '';
+      grammarRequest = undefined;
+      submission++;
+      stopWorker();
+      clearResult();
+    });
 
     function startWorker() {
       const url = URL.createObjectURL(workerSource);
@@ -1963,6 +2081,12 @@
       current.onmessage = ({ data }) => {
         if (worker !== current) return;
         calculating = false;
+        if (data.grammarError) {
+          stopWorker();
+          grammarRequest = undefined;
+          rejectResult('\u6587\u6cd5\u52a0\u8f7d\u5931\u8d25', data.grammarError);
+          return;
+        }
         if (data.error) {
           showError(data.error, data.decoding);
           return;
@@ -1976,38 +2100,40 @@
       };
       current.onerror = event => {
         if (worker !== current) return;
-        current.terminate();
-        worker = undefined;
+        stopWorker();
         showError(event.message);
       };
       return current;
     }
 
-    entry.addEventListener('submit', event => {
+    entry.addEventListener('submit', async event => {
       event.preventDefault();
       if (composing) return;
       if (coarsePointer.matches) input.blur();
       inputRevision++;
-      submission++;
-      if (calculating) {
-        worker.terminate();
-        worker = undefined;
-        calculating = false;
-      }
-      if (!input.value.trim()) {
-        clearedAt = submission;
-        expression.removeAttribute('title');
-        expression.replaceChildren();
-        setDisplayedFormula(undefined);
-        fitViewBounds();
-        setPending(false);
+      const revision = ++submission, text = input.value, equation = equationOutput;
+      if (calculating) stopWorker();
+      if (!text.trim()) {
+        clearResult();
         return;
       }
+      setPending(true);
+      let grammar;
+      if (!worker) {
+        try {
+          grammar = await getGrammar();
+        } catch (error) {
+          if (revision === submission)
+            rejectResult(localPage && !selectedGrammar ? '\u8bf7\u9009\u62e9\u6587\u6cd5\u6587\u4ef6'
+              : '\u6587\u6cd5\u52a0\u8f7d\u5931\u8d25', error);
+          return;
+        }
+      }
+      if (revision !== submission) return;
       try {
         worker ??= startWorker();
         calculating = true;
-        setPending(true);
-        worker.postMessage({ text: input.value, equation: equationOutput });
+        worker.postMessage({ text, equation, grammar });
       } catch (error) {
         showError(error);
       }

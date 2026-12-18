@@ -1,5 +1,6 @@
 import java.io.*;
 import java.math.BigInteger;
+import java.nio.file.*;
 import java.util.*;
 import java.util.regex.*;
 
@@ -29,7 +30,7 @@ public final class ExpressionCodec {
     }
 
     private record Rule(String name, Sort sort, Kind kind, int weight,
-            List<Sort> children, List<String> parts) {
+            List<Sort> children, List<String> parts, List<String> modern, String profile, String syntax, int binding) {
     }
 
     private record Node(Rule rule, String literal, List<Node> children) {
@@ -46,119 +47,194 @@ public final class ExpressionCodec {
     private static final EnumMap<Sort, List<Rule>> RULES = new EnumMap<>(Sort.class);
     private static final Map<String, Rule> BY_NAME = new LinkedHashMap<>();
     private static final Set<String> RESERVED = new HashSet<>();
+    private static final Map<String, String> CALL_ALIASES = new HashMap<>();
+    private static final Map<String, String> CONSTANTS = new HashMap<>();
+    private static final Map<String, String> INFIX_COMMANDS = new HashMap<>();
+    private static final Map<String, String> GREEK_VARIABLES = new HashMap<>();
+    private static final Map<String, String> GREEK_LATEX = new HashMap<>();
     private static final String LP = "\\left(", RP = "\\right)";
-    private static final String SEP = ",", ROW = "\\\\";
     private static final Pattern NUM = Pattern.compile("(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:e[+-]?(?:0|[1-9][0-9]*))?");
     private static final Pattern VAR = Pattern.compile("[A-Za-z][A-Za-z0-9_]*");
     private static final Rule NUMBER, VARIABLE;
     static {
         for (Sort sort : Sort.values())
             RULES.put(sort, new ArrayList<>());
-        NUMBER = register(new Rule("number", E, Kind.NUMBER, 0, List.of(), List.of()));
-        VARIABLE = register(new Rule("variable", E, Kind.VARIABLE, 0, List.of(), List.of()));
-        constant("e", "e");
-        constant("pi", "\\pi");
-        constant("phi", "\\varphi");
-        constant("euler_gamma", "\\gamma");
-        constant("catalan", "G");
-        // Binary nodes always preserve association; serializer may use implicit
-        // multiplication.
-        binary("add", "+");
-        binary("sub", "-");
-        binary("mul", "\\cdot ");
-        rule("div", E, new Sort[] { E, E }, "\\frac{", "}{", "}");
-        rule("pow", E, new Sort[] { E, E }, "{", "}^{", "}");
-        rule("pos", E, new Sort[] { E }, "+" + LP, RP);
-        rule("neg", E, new Sort[] { E }, "-" + LP, RP);
-        rule("postfix_factorial", E, new Sort[] { E }, LP, RP + "!");
-        fn("exp", "\\exp", 1);
-        fn("ln", "\\ln", 1);
-        rule("log", E, new Sort[] { E, E }, "\\log_{", "}" + LP, RP);
-        rule("sqrt", E, new Sort[] { E }, "\\sqrt{", "}");
-        rule("cbrt", E, new Sort[] { E }, "\\sqrt[3]{", "}");
-        // Use explicit named root, distinct from cbrt and sqrt.
-        fn("root", "\\operatorname{root}", 2);
-        for (String name : new String[] { "sin", "cos", "tan", "cot", "sec", "csc",
-                "sinh", "cosh", "tanh", "coth" })
-            fn(name, "\\" + name, 1);
-        named("sech", 1);
-        named("csch", 1);
-        for (String name : new String[] { "asin", "acos", "atan", "acot", "asec", "acsc",
-                "asinh", "acosh", "atanh", "acoth", "asech", "acsch" })
-            named(name, 1);
-        named("atan2", 2);
-        rule("abs", E, new Sort[] { E }, "\\left|", "\\right|");
-        rule("floor", E, new Sort[] { E }, "\\left\\lfloor ", "\\right\\rfloor");
-        rule("ceil", E, new Sort[] { E }, "\\left\\lceil ", "\\right\\rceil");
-        for (String name : new String[] { "sign", "round", "trunc", "frac", "factorial",
-                "double_factorial", "gamma", "zeta", "erf", "erfc", "digamma",
-                "airy_ai", "airy_bi", "elliptic_k", "elliptic_e" })
-            named(name, 1);
-        for (String name : new String[] { "mod", "beta", "lambertw", "polygamma",
-                "besselj", "bessely", "besseli", "besselk", "polylog" })
-            named(name, 2);
-        named("clamp", 3);
-        rule("binomial", E, new Sort[] { E, E }, "\\binom{", "}{", "}");
-        for (String name : new String[] { "min", "max" })
-            rule(name, E, new Sort[] { A }, "\\" + name + LP, RP);
-        // Nonempty argument lists; auxiliary productions are also size-weighted.
-        rule("args_more", A, new Sort[] { E, A }, "", SEP, "");
-        rule("args_one", A, new Sort[] { E }, "", "");
-        for (String[] rel : new String[][] { { "lt", "<" }, { "le", "\\le " }, { "gt", ">" },
-                { "ge", "\\ge " }, { "eq", "=" }, { "ne", "\\ne " } })
-            rule(rel[0], C, new Sort[] { E, E }, LP, rel[1], RP);
-        rule("and", C, new Sort[] { C, C }, LP, "\\land ", RP);
-        rule("or", C, new Sort[] { C, C }, LP, "\\lor ", RP);
-        rule("not", C, new Sort[] { C }, "\\neg " + LP, RP);
-        rule("piecewise", E, new Sort[] { B, E }, "\\begin{cases}", ROW,
-                " & \\text{otherwise}\\end{cases}");
-        rule("branches_more", B, new Sort[] { E, C, B }, "", " & \\text{if }", ROW, "");
-        rule("branches_one", B, new Sort[] { E, C }, "", " & \\text{if }", "");
-        // A distinct top-level sort. Equations are not children of expressions.
-        // Both sides use the complete expression grammar, including numeric leaves.
-        rule("equation", Q, new Sort[] { E, E }, "", "=", "");
-        RESERVED.addAll(List.of("piecewise", "else", "and", "or", "not",
-                "log", "sqrt", "cbrt", "abs", "floor", "ceil", "binomial", "min", "max"));
+        Path path = Path.of(System.getProperty("expressioncodec.grammar", "ExpressionCodec.grammar.txt"));
+        try {
+            loadGrammar(Files.readAllLines(path));
+        } catch (IOException | IllegalArgumentException e) {
+            throw new IllegalStateException("Cannot load " + path + ": " + e.getMessage(), e);
+        }
+        NUMBER = BY_NAME.get("number");
+        VARIABLE = BY_NAME.get("variable");
     }
 
-    private static Rule register(Rule r) {
-        if (BY_NAME.putIfAbsent(r.name(), r) != null)
-            throw new IllegalStateException(r.name());
-        RULES.get(r.sort()).add(r);
-        return r;
+    private static Sort grammarSort(char letter) {
+        int index = "ECABQ".indexOf(letter);
+        require(index >= 0, "Unknown sort: " + letter);
+        return Sort.values()[index];
     }
 
-    private static void rule(String name, Sort s, Sort[] children, String... parts) {
-        if (parts.length != children.length + 1)
-            throw new IllegalArgumentException(name);
-        // Unary expressions cost two units to reduce deep one-argument chains.
-        int weight = s == E && children.length == 1 ? 2 : 1;
-        register(new Rule(name, s, Kind.FIXED, weight, List.of(children), List.of(parts)));
+    private static void require(boolean valid, String message) {
+        if (!valid)
+            throw new IllegalArgumentException(message);
     }
 
-    private static void constant(String name, String tex) {
-        rule(name, E, new Sort[] {}, tex);
-        RESERVED.add(name);
+    private static void bind(Map<String, String> map, String key, String name) {
+        require(!key.isEmpty() && map.putIfAbsent(key, name) == null, "Duplicate or empty spelling: " + key);
     }
 
-    private static void binary(String name, String op) {
-        rule(name, E, new Sort[] { E, E }, LP, op, RP);
+    private static List<String> template(String text, int arity) {
+        List<String> parts = List.of(text.split("@", -1));
+        require(parts.size() == arity + 1, "Wrong number of template slots");
+        return parts;
     }
 
-    private static void fn(String name, String tex, int arity) {
-        Sort[] sorts = new Sort[arity];
-        Arrays.fill(sorts, E);
-        String[] parts = new String[arity + 1];
-        Arrays.fill(parts, SEP);
-        parts[0] = tex + LP;
-        parts[arity] = RP;
-        rule(name, E, sorts, parts);
-        RESERVED.add(name);
+    private static void loadGrammar(List<String> lines) {
+        boolean header = false;
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            if (i == 0 && line.startsWith("\uFEFF"))
+                line = line.substring(1);
+            if (line.isBlank() || line.stripLeading().startsWith("#"))
+                continue;
+            try {
+                String[] f = line.split("\t", -1);
+                if (!header) {
+                    require(line.equals("grammar\t1"), "Expected grammar version 1");
+                    header = true;
+                } else if (f[0].equals("greek")) {
+                    require(f.length == 3 && f[1].matches("[A-Za-z]+") && VAR.matcher(f[2]).matches(),
+                            "Invalid variable spelling");
+                    bind(GREEK_VARIABLES, f[1], f[2]);
+                    bind(GREEK_LATEX, f[2], "\\" + f[1]);
+                } else if (f[0].equals("reserve")) {
+                    require(f.length == 2 && VAR.matcher(f[1]).matches() && RESERVED.add(f[1]),
+                            "Invalid or duplicate reserved identifier");
+                } else {
+                    loadRule(f);
+                }
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Line " + (i + 1) + ": " + e.getMessage(), e);
+            }
+        }
+        require(header && BY_NAME.containsKey("number") && BY_NAME.containsKey("variable") && RULES.get(Q).size() == 1,
+                "Missing number, variable, or equation");
+        for (String name : GREEK_LATEX.keySet())
+            require(!RESERVED.contains(name), "Reserved variable spelling: " + name);
+        CONSTANTS.forEach((spelling, name) -> checkSpelling(spelling, "K:" + name));
+        GREEK_VARIABLES.forEach((spelling, name) -> checkSpelling("\\" + spelling, "V:" + name));
+        INFIX_COMMANDS.forEach((spelling, name) -> {
+            require(!CALL_ALIASES.containsKey(spelling), "Conflicting infix command: " + spelling);
+            checkSpelling("\\" + spelling, "INFIX:" + name);
+        });
+        CALL_ALIASES.forEach((spelling, name) ->
+                checkSpelling("\\operatorname{" + spelling.replace("_", "\\_") + "}", "F:" + name));
+        if (BY_NAME.values().stream().anyMatch(r -> r.syntax().equals("variadic"))) {
+            requireProduction("args_one", A, E);
+            requireProduction("args_more", A, E, A);
+        }
+        if (BY_NAME.containsKey("piecewise")) {
+            requireProduction("branches_one", B, E, C);
+            requireProduction("branches_more", B, E, C, B);
+        }
+        EnumSet<Sort> productive = EnumSet.noneOf(Sort.class);
+        for (boolean changed = true; changed;) {
+            changed = false;
+            for (Rule r : BY_NAME.values())
+                if (productive.containsAll(r.children()))
+                    changed |= productive.add(r.sort());
+        }
+        for (Rule r : BY_NAME.values())
+            require(productive.containsAll(r.children()), "Unproductive rule: " + r.name());
     }
 
-    private static void named(String name, int arity) {
-        // Underscore is escaped inside operatorname.
-        fn(name, "\\operatorname{" + name.replace("_", "\\_") + "}", arity);
+    private static void checkSpelling(String spelling, String expected) {
+        List<Token> tokens = new TexLexer(spelling).lex();
+        require(tokens.size() == 2 && tokens.getFirst().text().equals(expected), "Conflicting spelling: " + spelling);
+    }
+
+    private static void requireProduction(String name, Sort sort, Sort... children) {
+        Rule rule = BY_NAME.get(name);
+        require(rule != null && rule.sort() == sort && rule.children().equals(List.of(children)),
+                "Missing or invalid production: " + name);
+    }
+
+    private static final String CONSTANT_SPELLING = "\\\\[A-Za-z]+|[\u0080-\uD7FF\uE000-\uFFFF]|[A-Za-z]";
+
+    private static void loadRule(String[] f) {
+        require((f.length == 8 || f.length == 9) && f[0].length() == 1 && f[1].matches("[a-z][a-z0-9_]*")
+                && f[2].matches("0|[1-9][0-9]*"), "Invalid rule columns");
+        Sort sort = grammarSort(f[0].charAt(0));
+        String name = f[1], syntax = f[3];
+        int binding = 0;
+        if (syntax.matches("infix:[1-9][0-9]?")) {
+            binding = Integer.parseInt(syntax.substring(6));
+            syntax = "infix";
+        }
+        int weight = Integer.parseInt(f[2]);
+        List<Sort> children = f[5].equals("-") ? List.of() : f[5].chars().mapToObj(c -> grammarSort((char) c)).toList();
+        Kind kind = switch (syntax) {
+            case "number" -> Kind.NUMBER;
+            case "variable" -> Kind.VARIABLE;
+            case "structural", "constant", "call", "variadic", "infix" -> Kind.FIXED;
+            default -> throw new IllegalArgumentException("Unknown syntax: " + syntax);
+        };
+        require(f[4].equals("-") || f[4].equals("reserved"), "Unknown rule flag");
+        require(!children.contains(Q) && (sort == Q) == name.equals("equation")
+                && (sort != Q || children.equals(List.of(E, E))), "Equation must be a top-level pair");
+        require(kind == Kind.FIXED ? weight > 0 && !Set.of("number", "variable").contains(name)
+                : weight == 0 && sort == E && name.equals(syntax) && children.isEmpty() && f[6].equals("-")
+                && f[7].equals("-") && f[4].equals("-"), "Invalid literal or production weight");
+        require(switch (syntax) {
+            case "constant" -> sort == E && children.isEmpty();
+            case "call" -> sort == E && !children.isEmpty() && children.stream().allMatch(s -> s == E);
+            case "variadic" -> sort == E && children.equals(List.of(A));
+            case "infix" -> sort == E && children.equals(List.of(E, E)) && binding >= 1 && binding <= 29;
+            default -> true;
+        }, "Invalid children for " + syntax);
+        List<String> parts = kind == Kind.FIXED ? template(f[6], children.size()) : List.of();
+        String profile = f[7].startsWith("!") ? f[7].substring(1) : "";
+        if (f[7].startsWith("!")) {
+            int arity = switch (profile) {
+                case "positive", "negative", "factorial", "double-factorial" -> 1;
+                case "add", "sub", "product", "power", "equality", "radical" -> 2;
+                default -> -1;
+            };
+            require(arity == children.size() && children.stream().allMatch(s -> s == E),
+                    "Invalid render profile: " + profile);
+        }
+        List<String> modern = profile.isEmpty() && !f[7].equals("-") ? template(f[7], children.size()) : parts;
+        if (syntax.equals("infix")) {
+            String operator = modern.get(1).strip();
+            require(f.length == 8 && profile.isEmpty() && modern.getFirst().isEmpty() && modern.getLast().isEmpty()
+                    && operator.matches("\\\\[A-Za-z]+"), "Expected infix template @\\command @");
+            bind(INFIX_COMMANDS, operator.substring(1), name);
+        }
+        Rule rule = new Rule(name, sort, kind, weight, children, parts, modern, profile, syntax, binding);
+        require(BY_NAME.putIfAbsent(name, rule) == null, "Duplicate rule: " + name);
+        RULES.get(sort).add(rule);
+        if (f[4].equals("reserved"))
+            require(RESERVED.add(name), "Duplicate reserved identifier: " + name);
+        if (syntax.equals("constant")) {
+            require(f[6].matches(CONSTANT_SPELLING) && f[7].equals("-"), "Invalid constant spelling");
+            bind(CONSTANTS, f[6], name);
+        }
+        Map<String, String> aliases = switch (syntax) {
+            case "call", "variadic" -> CALL_ALIASES;
+            case "constant" -> CONSTANTS;
+            default -> null;
+        };
+        if (aliases == CALL_ALIASES)
+            bind(aliases, name, name);
+        if (f.length == 9) {
+            require(aliases != null, "Aliases require a constant or call");
+            for (String alias : f[8].split(",", -1)) {
+                require(alias.matches(aliases == CONSTANTS ? CONSTANT_SPELLING : "[A-Za-z][A-Za-z0-9_]*"),
+                        "Invalid alias: " + alias);
+                bind(aliases, alias, name);
+            }
+        }
     }
 
     /**
@@ -546,38 +622,18 @@ public final class ExpressionCodec {
         }
     }
 
-    // Greek glyphs are aliases for existing identifier leaves, not new
-    // ranked productions. Keep beta distinct from the reserved function name.
-    private static final Map<String, String> GREEK_VARIABLES = greekVariables();
-    private static final Map<String, String> GREEK_LATEX = greekLatex();
-
-    private static Map<String, String> greekVariables() {
-        Map<String, String> map = new HashMap<>();
-        for (String name : List.of("alpha", "delta", "epsilon", "varepsilon", "eta", "theta", "vartheta",
-                "iota", "kappa", "varkappa", "lambda", "mu", "nu", "xi", "rho", "varrho", "sigma", "varsigma",
-                "tau", "upsilon", "chi", "omega", "Delta", "Theta", "Lambda", "Xi", "Pi", "Sigma", "Upsilon", "Phi",
-                "Psi", "Omega"))
-            map.put(name, name);
-        map.put("beta", "greek_beta");
-        return Map.copyOf(map);
-    }
-
-    private static Map<String, String> greekLatex() {
-        Map<String, String> map = new HashMap<>();
-        GREEK_VARIABLES.forEach((command, identifier) -> map.put(identifier, "\\" + command));
-        return Map.copyOf(map);
-    }
-
     private static final int ADD = 10, MUL = 20, UNARY = 30, POW = 40, POSTFIX = 50, ATOM = 60;
 
     /** Minimal grouping, but never discard information about association. */
     private static int precedence(Node n) {
-        return switch (n.rule().name()) {
+        if (n.rule().binding() != 0)
+            return n.rule().binding();
+        return switch (n.rule().profile()) {
             case "add", "sub" -> ADD;
-            case "mul" -> MUL;
-            case "pos", "neg" -> UNARY;
-            case "pow" -> POW;
-            case "postfix_factorial", "double_factorial" -> POSTFIX;
+            case "product" -> MUL;
+            case "positive", "negative" -> UNARY;
+            case "power" -> POW;
+            case "factorial", "double-factorial" -> POSTFIX;
             default -> ATOM; // fractions, radicals, calls and leaves
         };
     }
@@ -608,18 +664,15 @@ public final class ExpressionCodec {
     }
 
     private static String factorialBase(Node n) {
-        if (n.rule().name().equals("postfix_factorial") || n.rule().name().equals("double_factorial") ||
+        if (n.rule().profile().endsWith("factorial") ||
                 n.rule() == NUMBER && n.literal().contains("e"))
             return parens(render(n));
         return at(n, POSTFIX);
     }
 
     private static String additiveRight(Node n) {
-        return n.rule().name().equals("pos") || n.rule().name().equals("neg") ? parens(render(n)) : at(n, ADD + 1);
-    }
-
-    private static String indexedFunction(String name, List<Node> args) {
-        return name + "_{" + render(args.getFirst()) + "}" + parens(render(args.get(1)));
+        String profile = n.rule().profile();
+        return profile.equals("positive") || profile.equals("negative") ? parens(render(n)) : at(n, ADD + 1);
     }
 
     /** Conventional LaTeX serializer. No algebraic evaluation or simplification. */
@@ -632,7 +685,7 @@ public final class ExpressionCodec {
         }
         if (r.kind() == Kind.VARIABLE) {
             String v = n.literal();
-            if (v.length() == 1 && !v.equals("G"))
+            if (v.length() == 1 && !CONSTANTS.containsKey(v))
                 return v;
             if (GREEK_LATEX.containsKey(v))
                 return GREEK_LATEX.get(v);
@@ -649,53 +702,39 @@ public final class ExpressionCodec {
             return "\\mathit{" + v.replace("_", "\\_") + "}";
         }
         List<Node> c = n.children();
-        return switch (r.name()) {
+        if (r.binding() != 0)
+            return at(c.getFirst(), r.binding()) + " " + r.modern().get(1).strip() + " "
+                    + at(c.get(1), r.binding() + 1);
+        return switch (r.profile()) {
             case "add" -> at(c.get(0), ADD) + "+" + additiveRight(c.get(1));
             case "sub" -> at(c.get(0), ADD) + "-" + additiveRight(c.get(1));
-            case "mul" -> product(c.get(0), c.get(1));
-            case "pow" -> {
+            case "product" -> product(c.get(0), c.get(1));
+            case "power" -> {
                 Node base = c.getFirst();
                 String b = at(base, POW + 1);
                 if (base.rule() == NUMBER && base.literal().contains("e"))
                     b = parens(b);
                 yield b + "^{" + render(c.get(1)) + "}";
             }
-            case "pos" -> "+" + at(c.getFirst(), UNARY);
-            case "neg" -> "-" + at(c.getFirst(), UNARY);
-            case "postfix_factorial" -> factorialBase(c.getFirst()) + "!";
-            case "double_factorial" -> factorialBase(c.getFirst()) + "!!";
-            case "equation", "eq" -> {
+            case "positive" -> "+" + at(c.getFirst(), UNARY);
+            case "negative" -> "-" + at(c.getFirst(), UNARY);
+            case "factorial" -> factorialBase(c.getFirst()) + "!";
+            case "double-factorial" -> factorialBase(c.getFirst()) + "!!";
+            case "equality" -> {
                 String left = render(c.getFirst());
                 String both = left + (left.endsWith("!") ? " =" : "=") + render(c.get(1));
-                yield r.name().equals("eq") ? parens(both) : both;
+                yield r.sort() == Q ? both : parens(both);
             }
-            case "abs" -> "\\left\\lvert " + render(c.getFirst()) + "\\right\\rvert";
-            case "root" -> {
+            case "radical" -> {
                 // cbrt and root(3,x) are distinct AST rules.
                 if (c.getFirst().rule() == NUMBER && c.getFirst().literal().equals("3"))
                     yield "\\operatorname{root}" + parens(render(c.getFirst()) + "," + render(c.get(1)));
                 yield "\\sqrt[" + render(c.getFirst()) + "]{" + render(c.get(1)) + "}";
             }
-            case "asin" -> "\\arcsin" + parens(render(c.getFirst()));
-            case "acos" -> "\\arccos" + parens(render(c.getFirst()));
-            case "atan" -> "\\arctan" + parens(render(c.getFirst()));
-            case "gamma" -> "\\Gamma" + parens(render(c.getFirst()));
-            case "zeta" -> "\\zeta" + parens(render(c.getFirst()));
-            case "digamma" -> "\\psi" + parens(render(c.getFirst()));
-            case "polygamma" -> "\\psi^{(" + render(c.getFirst()) + ")}" + parens(render(c.get(1)));
-            case "beta" -> "\\operatorname{B}" + parens(render(c.getFirst()) + "," + render(c.get(1)));
-            case "besselj" -> indexedFunction("\\mathrm{J}", c);
-            case "bessely" -> indexedFunction("\\mathrm{Y}", c);
-            case "besseli" -> indexedFunction("\\mathrm{I}", c);
-            case "besselk" -> indexedFunction("\\mathrm{K}", c);
-            case "lambertw" -> indexedFunction("\\mathrm{W}", c);
-            case "polylog" -> indexedFunction("\\operatorname{Li}", c);
-            case "airy_ai" -> "\\operatorname{Ai}" + parens(render(c.getFirst()));
-            case "airy_bi" -> "\\operatorname{Bi}" + parens(render(c.getFirst()));
             default -> {
-                StringBuilder out = new StringBuilder(r.parts().getFirst());
+                StringBuilder out = new StringBuilder(r.modern().getFirst());
                 for (int i = 0; i < c.size(); i++)
-                    out.append(render(c.get(i))).append(r.parts().get(i + 1));
+                    out.append(render(c.get(i))).append(r.modern().get(i + 1));
                 yield out.toString();
             }
         };
@@ -858,18 +897,11 @@ public final class ExpressionCodec {
                         case "rparen" -> emit(")", start);
                         case "lbrack" -> emit("[", start);
                         case "rbrack" -> emit("]", start);
-                        case "pi" -> emit("K:pi", start);
-                        case "phi", "varphi" -> emit("K:phi", start);
-                        case "gamma" -> emit("K:euler_gamma", start);
-                        case "Gamma" -> emit("F:gamma", start);
                         case "psi" -> emit("PSI", start);
                         case "frac", "dfrac", "tfrac" -> emit("FRAC", start);
                         case "binom", "dbinom", "tbinom" -> emit("BINOM", start);
                         case "sqrt" -> emit("SQRT", start);
                         case "log" -> emit("LOG", start);
-                        case "arcsin" -> emit("F:asin", start);
-                        case "arccos" -> emit("F:acos", start);
-                        case "arctan" -> emit("F:atan", start);
                         case "operatorname" -> {
                             if (p < input.length() && input.charAt(p) == '*')
                                 p++;
@@ -892,8 +924,8 @@ public final class ExpressionCodec {
                             };
                             if (cmd.equals("mathrm") && indexed != null && p < input.length() && input.charAt(p) == '_')
                                 emit("INDEX:" + indexed, start);
-                            else if (!cmd.equals("mathit") && (name.equals("e") || name.equals("G")))
-                                emit("K:" + (name.equals("e") ? "e" : "catalan"), start);
+                            else if (!cmd.equals("mathit") && CONSTANTS.containsKey(name))
+                                emit("K:" + CONSTANTS.get(name), start);
                             else
                                 emit("V:" + name, start);
                         }
@@ -914,8 +946,12 @@ public final class ExpressionCodec {
                         case "\\" -> emit("ROW", start);
                         default -> {
                             String name = functionAlias(cmd);
-                            if (GREEK_VARIABLES.containsKey(cmd))
+                            if (CONSTANTS.containsKey("\\" + cmd))
+                                emit("K:" + CONSTANTS.get("\\" + cmd), start);
+                            else if (GREEK_VARIABLES.containsKey(cmd))
                                 emit("V:" + GREEK_VARIABLES.get(cmd), start);
+                            else if (INFIX_COMMANDS.containsKey(cmd))
+                                emit("INFIX:" + INFIX_COMMANDS.get(cmd), start);
                             else if (isCallable(name))
                                 emit("F:" + name, start);
                             else
@@ -926,12 +962,8 @@ public final class ExpressionCodec {
                 }
                 if (asciiLetter(c)) {
                     p++;
-                    if (c == 'e')
-                        emit("K:e", start);
-                    else if (c == 'G')
-                        emit("K:catalan", start);
-                    else
-                        emit("V:" + c, start);
+                    String constant = CONSTANTS.get(String.valueOf(c));
+                    emit(constant == null ? "V:" + c : "K:" + constant, start);
                     continue;
                 }
                 p++;
@@ -942,13 +974,11 @@ public final class ExpressionCodec {
                     case '≤' -> "<=";
                     case '≥' -> ">=";
                     case '≠' -> "!=";
-                    case 'π' -> "K:pi";
-                    case 'φ', 'ϕ' -> "K:phi";
-                    case 'γ' -> "K:euler_gamma";
                     case '∧' -> "AND";
                     case '∨' -> "OR";
                     case '¬' -> "NOT";
-                    default -> String.valueOf(c);
+                    default -> CONSTANTS.containsKey(String.valueOf(c)) ? "K:" + CONSTANTS.get(String.valueOf(c))
+                            : String.valueOf(c);
                 };
                 if ((c == '<' || c == '>' || c == '!' || c == '=') && p < input.length() && input.charAt(p) == '=') {
                     p++;
@@ -965,29 +995,12 @@ public final class ExpressionCodec {
     }
 
     private static String functionAlias(String name) {
-        return switch (name) {
-            case "arcsin" -> "asin";
-            case "arccos" -> "acos";
-            case "arctan" -> "atan";
-            case "arccot" -> "acot";
-            case "arcsec" -> "asec";
-            case "arccsc" -> "acsc";
-            case "arsinh", "arcsinh" -> "asinh";
-            case "arcosh", "arccosh" -> "acosh";
-            case "artanh", "arctanh" -> "atanh";
-            case "Gamma" -> "gamma";
-            case "Beta", "B" -> "beta";
-            case "Ai" -> "airy_ai";
-            case "Bi" -> "airy_bi";
-            default -> name;
-        };
+        return CALL_ALIASES.getOrDefault(name, name);
     }
 
     private static boolean isCallable(String name) {
         Rule r = BY_NAME.get(name);
-        return r != null && r.sort() == E && r.kind() == Kind.FIXED && !r.children().isEmpty()
-                && !Set.of("add", "sub", "mul", "div", "pow", "pos", "neg", "postfix_factorial", "piecewise")
-                        .contains(name);
+        return r != null && (r.syntax().equals("call") || r.syntax().equals("variadic"));
     }
 
     /**
@@ -1061,7 +1074,10 @@ public final class ExpressionCodec {
                 }
                 int prec;
                 String op;
-                if (t.equals("+") || t.equals("-")) {
+                if (t.startsWith("INFIX:")) {
+                    op = t.substring(6);
+                    prec = BY_NAME.get(op).binding();
+                } else if (t.equals("+") || t.equals("-")) {
                     prec = ADD;
                     op = t.equals("+") ? "add" : "sub";
                 } else if (t.equals("*") || t.equals("/")) {
@@ -1129,12 +1145,11 @@ public final class ExpressionCodec {
         }
 
         void appendSubscript(StringBuilder b, String t) {
+            String letter = constantLetter(t);
             if (t.startsWith("N:") || t.startsWith("V:"))
                 b.append(t.substring(2));
-            else if (t.equals("K:e"))
-                b.append('e');
-            else if (t.equals("K:catalan"))
-                b.append('G');
+            else if (letter != null)
+                b.append(letter);
             else if (t.equals("_"))
                 b.append('_');
             else
@@ -1161,8 +1176,9 @@ public final class ExpressionCodec {
             if (t.startsWith("K:")) {
                 p++;
                 if (take("_")) {
-                    if (t.equals("K:e") || t.equals("K:catalan"))
-                        return variable((t.equals("K:e") ? "e" : "G") + "_" + subscript());
+                    String letter = constantLetter(t);
+                    if (letter != null)
+                        return variable(letter + "_" + subscript());
                     throw error("This constant cannot carry an identifier subscript");
                 }
                 return node(t.substring(2));
@@ -1252,7 +1268,7 @@ public final class ExpressionCodec {
                 args.add(argument());
             }
             Node result;
-            if (name.equals("min") || name.equals("max")) {
+            if (r.syntax().equals("variadic")) {
                 Node list = node("args_one", args.getLast());
                 for (int i = args.size() - 2; i >= 0; i--)
                     list = node("args_more", args.get(i), list);
@@ -1370,6 +1386,7 @@ public final class ExpressionCodec {
             Optional<Parsed> cached = memo.get(key);
             if (cached != null)
                 return cached.orElse(null);
+            memo.put(key, Optional.empty());
             for (Rule r : RULES.get(s)) {
                 Parsed p = parseRule(r, offset);
                 if (p != null) {
@@ -1475,7 +1492,18 @@ public final class ExpressionCodec {
     }
 
     private static Node node(String name, Node... children) {
-        return new Node(Objects.requireNonNull(BY_NAME.get(name), name), null, List.of(children));
+        Rule rule = BY_NAME.get(name);
+        require(rule != null && rule.children().size() == children.length, "Unavailable production: " + name);
+        for (int i = 0; i < children.length; i++)
+            require(rule.children().get(i) == children[i].rule().sort(), "Unexpected child sort: " + name);
+        return new Node(rule, null, List.of(children));
+    }
+
+    private static String constantLetter(String token) {
+        if (!token.startsWith("K:"))
+            return null;
+        String spelling = BY_NAME.get(token.substring(2)).parts().getFirst();
+        return spelling.matches("[A-Za-z]") ? spelling : null;
     }
 
     private static Node number(String s) {

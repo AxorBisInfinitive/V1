@@ -1,0 +1,131 @@
+# UTF-8, tab-separated. See GRAMMAR.md. Rule order within a sort is significant.
+grammar	1
+# sort	id	weight	syntax	flags	children	legacy LaTeX	modern LaTeX	aliases (optional)
+E	number	0	number	-	-	-	-
+E	variable	0	variable	-	-	-	-
+E	e	1	constant	reserved	-	e	-
+E	pi	1	constant	reserved	-	\pi	-	π
+E	phi	1	constant	reserved	-	\varphi	-	\phi,φ,ϕ
+E	euler_gamma	1	constant	reserved	-	\gamma	-	γ
+E	catalan	1	constant	reserved	-	G	-
+E	add	1	structural	-	EE	\left(@+@\right)	!add
+E	sub	1	structural	-	EE	\left(@-@\right)	!sub
+E	mul	1	structural	-	EE	\left(@\cdot @\right)	!product
+E	div	1	structural	-	EE	\frac{@}{@}	-
+E	pow	1	structural	-	EE	{@}^{@}	!power
+E	pos	2	structural	-	E	+\left(@\right)	!positive
+E	neg	2	structural	-	E	-\left(@\right)	!negative
+E	postfix_factorial	2	structural	-	E	\left(@\right)!	!factorial
+E	exp	2	call	reserved	E	\exp\left(@\right)	-
+E	ln	2	call	reserved	E	\ln\left(@\right)	-
+E	log	1	call	reserved	EE	\log_{@}\left(@\right)	-
+E	sqrt	2	call	reserved	E	\sqrt{@}	-
+E	cbrt	2	call	reserved	E	\sqrt[3]{@}	-
+E	root	1	call	reserved	EE	\operatorname{root}\left(@,@\right)	!radical
+E	sin	2	call	reserved	E	\sin\left(@\right)	-
+E	cos	2	call	reserved	E	\cos\left(@\right)	-
+E	tan	2	call	reserved	E	\tan\left(@\right)	-
+E	cot	2	call	reserved	E	\cot\left(@\right)	-
+E	sec	2	call	reserved	E	\sec\left(@\right)	-
+E	csc	2	call	reserved	E	\csc\left(@\right)	-
+E	sinh	2	call	reserved	E	\sinh\left(@\right)	-
+E	cosh	2	call	reserved	E	\cosh\left(@\right)	-
+E	tanh	2	call	reserved	E	\tanh\left(@\right)	-
+E	coth	2	call	reserved	E	\coth\left(@\right)	-
+E	sech	2	call	reserved	E	\operatorname{sech}\left(@\right)	-
+E	csch	2	call	reserved	E	\operatorname{csch}\left(@\right)	-
+E	asin	2	call	reserved	E	\operatorname{asin}\left(@\right)	\arcsin\left(@\right)	arcsin
+E	acos	2	call	reserved	E	\operatorname{acos}\left(@\right)	\arccos\left(@\right)	arccos
+E	atan	2	call	reserved	E	\operatorname{atan}\left(@\right)	\arctan\left(@\right)	arctan
+E	acot	2	call	reserved	E	\operatorname{acot}\left(@\right)	-	arccot
+E	asec	2	call	reserved	E	\operatorname{asec}\left(@\right)	-	arcsec
+E	acsc	2	call	reserved	E	\operatorname{acsc}\left(@\right)	-	arccsc
+E	asinh	2	call	reserved	E	\operatorname{asinh}\left(@\right)	-	arsinh,arcsinh
+E	acosh	2	call	reserved	E	\operatorname{acosh}\left(@\right)	-	arcosh,arccosh
+E	atanh	2	call	reserved	E	\operatorname{atanh}\left(@\right)	-	artanh,arctanh
+E	acoth	2	call	reserved	E	\operatorname{acoth}\left(@\right)	-
+E	asech	2	call	reserved	E	\operatorname{asech}\left(@\right)	-
+E	acsch	2	call	reserved	E	\operatorname{acsch}\left(@\right)	-
+E	atan2	1	call	reserved	EE	\operatorname{atan2}\left(@,@\right)	-
+E	abs	2	call	reserved	E	\left|@\right|	\left\lvert @\right\rvert
+E	floor	2	call	reserved	E	\left\lfloor @\right\rfloor	-
+E	ceil	2	call	reserved	E	\left\lceil @\right\rceil	-
+E	sign	2	call	reserved	E	\operatorname{sign}\left(@\right)	-
+E	round	2	call	reserved	E	\operatorname{round}\left(@\right)	-
+E	trunc	2	call	reserved	E	\operatorname{trunc}\left(@\right)	-
+E	frac	2	call	reserved	E	\operatorname{frac}\left(@\right)	-
+E	factorial	2	call	reserved	E	\operatorname{factorial}\left(@\right)	-
+E	double_factorial	2	call	reserved	E	\operatorname{double\_factorial}\left(@\right)	!double-factorial
+E	gamma	2	call	reserved	E	\operatorname{gamma}\left(@\right)	\Gamma\left(@\right)	Gamma
+E	zeta	2	call	reserved	E	\operatorname{zeta}\left(@\right)	\zeta\left(@\right)
+E	erf	2	call	reserved	E	\operatorname{erf}\left(@\right)	-
+E	erfc	2	call	reserved	E	\operatorname{erfc}\left(@\right)	-
+E	digamma	2	call	reserved	E	\operatorname{digamma}\left(@\right)	\psi\left(@\right)
+E	airy_ai	2	call	reserved	E	\operatorname{airy\_ai}\left(@\right)	\operatorname{Ai}\left(@\right)	Ai
+E	airy_bi	2	call	reserved	E	\operatorname{airy\_bi}\left(@\right)	\operatorname{Bi}\left(@\right)	Bi
+E	elliptic_k	2	call	reserved	E	\operatorname{elliptic\_k}\left(@\right)	-
+E	elliptic_e	2	call	reserved	E	\operatorname{elliptic\_e}\left(@\right)	-
+E	mod	1	call	reserved	EE	\operatorname{mod}\left(@,@\right)	-
+E	beta	1	call	reserved	EE	\operatorname{beta}\left(@,@\right)	\operatorname{B}\left(@,@\right)	Beta,B
+E	lambertw	1	call	reserved	EE	\operatorname{lambertw}\left(@,@\right)	\mathrm{W}_{@}\left(@\right)
+E	polygamma	1	call	reserved	EE	\operatorname{polygamma}\left(@,@\right)	\psi^{(@)}\left(@\right)
+E	besselj	1	call	reserved	EE	\operatorname{besselj}\left(@,@\right)	\mathrm{J}_{@}\left(@\right)
+E	bessely	1	call	reserved	EE	\operatorname{bessely}\left(@,@\right)	\mathrm{Y}_{@}\left(@\right)
+E	besseli	1	call	reserved	EE	\operatorname{besseli}\left(@,@\right)	\mathrm{I}_{@}\left(@\right)
+E	besselk	1	call	reserved	EE	\operatorname{besselk}\left(@,@\right)	\mathrm{K}_{@}\left(@\right)
+E	polylog	1	call	reserved	EE	\operatorname{polylog}\left(@,@\right)	\operatorname{Li}_{@}\left(@\right)
+E	clamp	1	call	reserved	EEE	\operatorname{clamp}\left(@,@,@\right)	-
+E	binomial	1	call	reserved	EE	\binom{@}{@}	-
+E	min	2	variadic	reserved	A	\min\left(@\right)	-
+E	max	2	variadic	reserved	A	\max\left(@\right)	-
+E	piecewise	1	structural	reserved	BE	\begin{cases}@\\@ & \text{otherwise}\end{cases}	-
+C	lt	1	structural	-	EE	\left(@<@\right)	-
+C	le	1	structural	-	EE	\left(@\le @\right)	-
+C	gt	1	structural	-	EE	\left(@>@\right)	-
+C	ge	1	structural	-	EE	\left(@\ge @\right)	-
+C	eq	1	structural	-	EE	\left(@=@\right)	!equality
+C	ne	1	structural	-	EE	\left(@\ne @\right)	-
+C	and	1	structural	reserved	CC	\left(@\land @\right)	-
+C	or	1	structural	reserved	CC	\left(@\lor @\right)	-
+C	not	1	structural	reserved	C	\neg \left(@\right)	-
+A	args_more	1	structural	-	EA	@,@	-
+A	args_one	1	structural	-	E	@	-
+B	branches_more	1	structural	-	ECB	@ & \text{if }@\\@	-
+B	branches_one	1	structural	-	EC	@ & \text{if }@	-
+Q	equation	1	structural	-	EE	@=@	!equality
+reserve	else
+
+# Variable spelling aliases: LaTeX command (without backslash), identifier.
+greek	alpha	alpha
+greek	delta	delta
+greek	epsilon	epsilon
+greek	varepsilon	varepsilon
+greek	eta	eta
+greek	theta	theta
+greek	vartheta	vartheta
+greek	iota	iota
+greek	kappa	kappa
+greek	varkappa	varkappa
+greek	lambda	lambda
+greek	mu	mu
+greek	nu	nu
+greek	xi	xi
+greek	rho	rho
+greek	varrho	varrho
+greek	sigma	sigma
+greek	varsigma	varsigma
+greek	tau	tau
+greek	upsilon	upsilon
+greek	chi	chi
+greek	omega	omega
+greek	Delta	Delta
+greek	Theta	Theta
+greek	Lambda	Lambda
+greek	Xi	Xi
+greek	Pi	Pi
+greek	Sigma	Sigma
+greek	Upsilon	Upsilon
+greek	Phi	Phi
+greek	Psi	Psi
+greek	Omega	Omega
+greek	beta	greek_beta
