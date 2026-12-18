@@ -1,0 +1,1793 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>ExpressionCodec</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      background: #000;
+      color: #fff;
+      --top: 38px;
+      --gutter: 24px;
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
+
+    body { margin: 0; }
+
+    .viewport {
+      position: fixed;
+      inset: 0;
+      overflow: clip;
+      user-select: none;
+    }
+
+    .plane {
+      --scale: 1;
+      --entry-border: max(1px, calc(1px * var(--scale)));
+      position: absolute;
+      inset: 0 auto auto 0;
+      inline-size: calc(var(--plane-width, 100%) * var(--scale));
+      block-size: calc(var(--plane-height, 100%) * var(--scale));
+    }
+
+    .viewport.can-pan { cursor: grab; }
+    .viewport.is-panning, .viewport.is-panning * { cursor: grabbing; }
+    .expression, .expression * { user-select: none; }
+
+    .entry {
+      --side: calc(var(--gutter) * var(--scale));
+      position: absolute;
+      inset: calc(var(--top) * var(--scale)) var(--side) auto;
+      inline-size: min(calc(100% - 2 * var(--side)),
+        max(calc(88px * var(--scale)), calc((var(--length, 0) + 1) * 1ch + 30px * var(--scale))));
+      margin-inline: auto;
+      font: calc(18px * var(--scale))/1 ui-monospace, Consolas, monospace;
+    }
+
+    .integer {
+      display: block;
+      appearance: none;
+      box-sizing: border-box;
+      inline-size: 100%;
+      block-size: calc(46px * var(--scale));
+      padding: 0 calc(14px * var(--scale));
+      padding-inline-end: calc(14px * var(--scale) + 1ch);
+      border: 0;
+      border-bottom: var(--entry-border) solid #333;
+      border-radius: 0;
+      outline: none;
+      background: transparent;
+      color: #fff;
+      caret-color: transparent;
+      cursor: text;
+      font: inherit;
+      text-align: left;
+      user-select: text;
+    }
+
+    .integer:hover { border-color: #555; }
+    .integer:focus { border-color: #888; }
+
+    .caret-mirror {
+      position: absolute;
+      inset: 0 auto auto 0;
+      inline-size: 0;
+      overflow: clip;
+      white-space: pre;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .caret {
+      position: absolute;
+      top: calc((100% - 1em - var(--entry-border)) / 2);
+      left: 0;
+      inline-size: 1ch;
+      visibility: hidden;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .entry:focus-within .caret:not([hidden]) {
+      visibility: visible;
+      animation: blink 1s step-end infinite;
+    }
+
+    @keyframes blink {
+      50% { opacity: 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .entry:focus-within .caret:not([hidden]) { animation: none; }
+    }
+
+    .expression {
+      position: absolute;
+      top: max(calc((var(--top) + 64px) * var(--scale)),
+        calc((100% - var(--expression-height, 0px) * var(--scale)) / 2));
+      left: 50%;
+      transform: translateX(-50%);
+      inline-size: max-content;
+      padding: calc(10px * var(--scale)) calc(2px * var(--scale));
+      font-size: calc(44px * var(--scale));
+      white-space: nowrap;
+    }
+
+    .expression mjx-container[jax="SVG"][display="true"] { display: block; margin: 0; }
+    .expression > svg { display: block; }
+    .expression svg { shape-rendering: geometricPrecision; }
+    .svg-defs { position: absolute; }
+
+    .formula-actions {
+      position: fixed;
+      inset: 4px 16px auto auto;
+      display: flex;
+      gap: 4px;
+    }
+
+    .formula-action {
+      display: grid;
+      place-items: center;
+      inline-size: 32px;
+      block-size: 32px;
+      padding: 0;
+      border: 0;
+      border-radius: 4px;
+      background: #000;
+      color: #fff;
+      cursor: pointer;
+    }
+
+    .formula-action:not(:disabled):hover { background: #202020; }
+    .formula-action:focus-visible { outline: 1px solid currentColor; }
+    .formula-action:disabled { color: #666; cursor: default; }
+    .formula-action.failed { color: #ff9292; }
+    .copy-check, .copied .copy-icon { display: none; }
+    .copied .copy-check { display: inline; }
+
+    .clipboard-buffer {
+      position: fixed;
+      inset: 0 auto auto 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    @media (max-resolution: 1.25dppx) {
+      .expression.soften-edges mjx-container[jax="SVG"] { filter: url(#formula-antialias); }
+    }
+  </style>
+</head>
+<body>
+  <svg class="svg-defs" width="0" height="0" aria-hidden="true">
+    <filter id="formula-antialias" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="1"></feGaussianBlur>
+      <feComponentTransfer result="edge">
+        <feFuncA type="linear" slope=".22"></feFuncA>
+      </feComponentTransfer>
+      <feComposite in="SourceGraphic" in2="edge" operator="over"></feComposite>
+    </filter>
+  </svg>
+  <div class="viewport" id="viewport">
+    <div class="plane" id="plane">
+      <form class="entry" id="entry">
+        <input class="integer" id="integer" type="text" aria-label="&#25972;&#25968;&#25110;&#34920;&#36798;&#24335;"
+               autocomplete="off" autocapitalize="off" spellcheck="false">
+        <span class="caret-mirror" id="caret-mirror" aria-hidden="true"></span>
+        <span class="caret" id="caret" aria-hidden="true" hidden>_</span>
+      </form>
+      <main class="expression" id="expression" aria-live="polite"></main>
+    </div>
+  </div>
+  <div class="formula-actions">
+    <button class="formula-action" id="copy-latex" type="button" disabled
+            aria-label="&#22797;&#21046; LaTeX" title="&#22797;&#21046; LaTeX">
+      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none"
+           stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <g class="copy-icon">
+          <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+        </g>
+        <path class="copy-check" d="M20 6 9 17l-5-5"></path>
+      </svg>
+    </button>
+    <button class="formula-action" id="download" type="button" disabled
+            aria-label="&#19979;&#36733;&#20844;&#24335; PNG" title="&#19979;&#36733;&#20844;&#24335; PNG">
+      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none"
+           stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 15V3"></path>
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <path d="m7 10 5 5 5-5"></path>
+      </svg>
+    </button>
+  </div>
+
+  <script type="text/plain" id="codec">
+    'use strict';
+
+    const R = String.raw;
+    const LP = R`\left(`, RP = R`\right)`, ROW = R`\\`;
+    const E = 0, C = 1, A = 2, B = 3;
+    const RULES = [[], [], [], []];
+    const BY_NAME = new Map();
+    const RESERVED = new Set([
+      'piecewise', 'else', 'and', 'or', 'not', 'log', 'sqrt', 'cbrt',
+      'abs', 'floor', 'ceil', 'binomial', 'min', 'max',
+    ]);
+
+    const NUMBER = { name: 'number', sort: E };
+    const VARIABLE = { name: 'variable', sort: E };
+    RULES[E].push(NUMBER, VARIABLE);
+
+    function fixed(name, sort, children, ...parts) {
+      const weight = sort === E && children.length === 1 ? 2 : 1;
+      const rule = { name, sort, weight, children, parts };
+      RULES[sort].push(rule);
+      BY_NAME.set(name, rule);
+    }
+
+    function constant(name, tex) {
+      fixed(name, E, [], tex);
+      RESERVED.add(name);
+    }
+
+    function fn(name, tex, arity) {
+      const parts = Array(arity + 1).fill(',');
+      parts[0] = tex + LP;
+      parts[arity] = RP;
+      fixed(name, E, Array(arity).fill(E), ...parts);
+      RESERVED.add(name);
+    }
+
+    function named(name, arity) {
+      fn(name, R`\operatorname{${name.replaceAll('_', R`\_`)}}`, arity);
+    }
+
+    // Production order and literal alphabets are part of the Java rank format.
+    constant('e', 'e');
+    constant('pi', R`\pi`);
+    constant('phi', R`\varphi`);
+    constant('euler_gamma', R`\gamma`);
+    constant('catalan', 'G');
+    fixed('add', E, [E, E], LP, '+', RP);
+    fixed('sub', E, [E, E], LP, '-', RP);
+    fixed('mul', E, [E, E], LP, R`\cdot `, RP);
+    fixed('div', E, [E, E], R`\frac{`, '}{', '}');
+    fixed('pow', E, [E, E], '{', '}^{', '}');
+    fixed('pos', E, [E], '+' + LP, RP);
+    fixed('neg', E, [E], '-' + LP, RP);
+    fixed('postfix_factorial', E, [E], LP, RP + '!');
+    fn('exp', R`\exp`, 1);
+    fn('ln', R`\ln`, 1);
+    fixed('log', E, [E, E], R`\log_{`, '}' + LP, RP);
+    fixed('sqrt', E, [E], R`\sqrt{`, '}');
+    fixed('cbrt', E, [E], R`\sqrt[3]{`, '}');
+    fn('root', R`\operatorname{root}`, 2);
+    for (const name of ['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'coth'])
+      fn(name, '\\' + name, 1);
+    named('sech', 1);
+    named('csch', 1);
+    for (const name of ['asin', 'acos', 'atan', 'acot', 'asec', 'acsc', 'asinh', 'acosh', 'atanh', 'acoth', 'asech', 'acsch'])
+      named(name, 1);
+    named('atan2', 2);
+    fixed('abs', E, [E], R`\left\lvert `, R`\right\rvert`);
+    fixed('floor', E, [E], R`\left\lfloor `, R`\right\rfloor`);
+    fixed('ceil', E, [E], R`\left\lceil `, R`\right\rceil`);
+    for (const name of ['sign', 'round', 'trunc', 'frac', 'factorial', 'double_factorial', 'gamma', 'zeta', 'erf',
+      'erfc', 'digamma', 'airy_ai', 'airy_bi', 'elliptic_k', 'elliptic_e'])
+      named(name, 1);
+    for (const name of ['mod', 'beta', 'lambertw', 'polygamma', 'besselj', 'bessely', 'besseli', 'besselk', 'polylog'])
+      named(name, 2);
+    named('clamp', 3);
+    fixed('binomial', E, [E, E], R`\binom{`, '}{', '}');
+    fixed('min', E, [A], R`\min` + LP, RP);
+    fixed('max', E, [A], R`\max` + LP, RP);
+    fixed('args_more', A, [E, A], '', ',', '');
+    fixed('args_one', A, [E], '', '');
+    for (const [name, tex] of [['lt', '<'], ['le', R`\le `], ['gt', '>'], ['ge', R`\ge `], ['eq', '='], ['ne', R`\ne `]])
+      fixed(name, C, [E, E], LP, tex, RP);
+    fixed('and', C, [C, C], LP, R`\land `, RP);
+    fixed('or', C, [C, C], LP, R`\lor `, RP);
+    fixed('not', C, [C], R`\neg ` + LP, RP);
+    fixed('piecewise', E, [B, E], R`\begin{cases}`, ROW, R` & \text{otherwise}\end{cases}`);
+    fixed('branches_more', B, [E, C, B], '', R` & \text{if }`, ROW, '');
+    fixed('branches_one', B, [E, C], '', R` & \text{if }`, '');
+
+    const LETTER = /^[A-Za-z]$/;
+    const DIGIT = /^[0-9]$/;
+    const NUM = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:e[+-]?(?:0|[1-9][0-9]*))?$/;
+    const VAR = /^[A-Za-z][A-Za-z0-9_]*$/;
+    const INTEGER = /^[+-]?[0-9]+$/;
+    const WHITESPACE = /[\t-\r\x1c-\x20\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]/;
+    const EDGE_SPACE = new RegExp(`^${WHITESPACE.source}+|${WHITESPACE.source}+$`, 'g');
+    const stripTex = text => text.replace(EDGE_SPACE, '');
+    const validVariable = name => VAR.test(name) && !RESERVED.has(name);
+    const number = literal => ({ rule: NUMBER, literal });
+    const variable = literal => ({ rule: VARIABLE, literal });
+    const node = (name, ...children) => ({ rule: BY_NAME.get(name), children });
+
+    function numberNext(state, char) {
+      const digit = DIGIT.test(char), nonzero = digit && char !== '0';
+      switch (state) {
+        case 0: return char === '0' ? 1 : nonzero ? 2 : -1;
+        case 1: return char === '.' ? 3 : char === 'e' ? 5 : -1;
+        case 2: return digit ? 2 : char === '.' ? 3 : char === 'e' ? 5 : -1;
+        case 3: return digit ? 4 : -1;
+        case 4: return digit ? 4 : char === 'e' ? 5 : -1;
+        case 5: return char === '+' || char === '-' ? 6 : char === '0' ? 7 : nonzero ? 8 : -1;
+        case 6: return char === '0' ? 7 : nonzero ? 8 : -1;
+        case 8: return digit ? 8 : -1;
+        default: return -1;
+      }
+    }
+
+    function variableNext(state, char) {
+      return LETTER.test(char) || (state === 1 && (DIGIT.test(char) || char === '_')) ? 1 : -1;
+    }
+
+    class Lex {
+      constructor(alphabet, accepting, next, excluded = []) {
+        this.symbols = [...alphabet];
+        this.transitions = accepting.map((_, state) => this.symbols.map(char => next(state, char)));
+        this.counts = [accepting.map(accepted => accepted ? 1n : 0n)];
+        this.exclusions = new Map();
+        for (const word of excluded) {
+          const byPrefix = this.exclusions.get(word.length) ?? new Map();
+          for (let i = 0; i <= word.length; i++) {
+            const prefix = word.slice(0, i);
+            byPrefix.set(prefix, (byPrefix.get(prefix) ?? 0n) + 1n);
+          }
+          this.exclusions.set(word.length, byPrefix);
+        }
+      }
+
+      countPrefix(prefix, state, remaining) {
+        while (this.counts.length <= remaining) {
+          const previous = this.counts[this.counts.length - 1];
+          this.counts.push(this.transitions.map(row => {
+            let total = 0n;
+            for (const next of row) if (next >= 0) total += previous[next];
+            return total;
+          }));
+        }
+        const excluded = this.exclusions.get(prefix.length + remaining)?.get(prefix) ?? 0n;
+        return this.counts[remaining][state] - excluded;
+      }
+
+      count(length) {
+        return length < 1 ? 0n : this.countPrefix('', 0, length);
+      }
+
+      unrank(length, rank) {
+        let prefix = '', state = 0;
+        while (prefix.length < length) {
+          let found = false;
+          for (let i = 0; i < this.symbols.length; i++) {
+            const next = this.transitions[state][i];
+            if (next < 0) continue;
+            const candidate = prefix + this.symbols[i];
+            const count = this.countPrefix(candidate, next, length - candidate.length);
+            if (rank < count) {
+              prefix = candidate;
+              state = next;
+              found = true;
+              break;
+            }
+            rank -= count;
+          }
+          if (!found) throw new RangeError('Invalid literal rank');
+        }
+        return prefix;
+      }
+
+      rank(literal) {
+        let index = 0n, state = 0, prefix = '';
+        for (let i = 0; i < literal.length; i++) {
+          const actual = this.symbols.indexOf(literal[i]);
+          const next = this.transitions[state][actual];
+          if (!(next >= 0)) throw new SyntaxError(`Invalid literal: ${literal}`);
+          for (let j = 0; j < actual; j++) {
+            const alt = this.transitions[state][j];
+            if (alt >= 0) index += this.countPrefix(prefix + this.symbols[j], alt, literal.length - i - 1);
+          }
+          state = next;
+          prefix += literal[i];
+        }
+        if (this.countPrefix(literal, state, 0) !== 1n) throw new SyntaxError(`Invalid literal: ${literal}`);
+        return index;
+      }
+    }
+
+    class Codec {
+      numbers = new Lex('+-.0123456789e', [0, 1, 1, 0, 1, 0, 0, 1, 1], numberNext);
+      variables = new Lex('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz', [0, 1], variableNext, RESERVED);
+      counts = RULES.map(() => [0n]);
+      sequences = new Map();
+      built = 0;
+
+      ensure(size) {
+        while (this.built < size) {
+          const next = this.built + 1;
+          for (const [sort, rules] of RULES.entries()) {
+            let total = 0n;
+            for (const rule of rules) total += this.countRule(rule, next);
+            this.counts[sort].push(total);
+          }
+          this.built = next;
+        }
+      }
+
+      countRule(rule, size) {
+        if (rule === NUMBER) return this.numbers.count(size);
+        if (rule === VARIABLE) return size % 2 === 0 ? this.variables.count(size / 2) : 0n;
+        return this.sequence(rule.children, size - rule.weight);
+      }
+
+      sequence(sorts, size) {
+        if (sorts.length === 0) return size === 0 ? 1n : 0n;
+        if (size < sorts.length) return 0n;
+        const head = this.counts[sorts[0]];
+        if (sorts.length === 1) return head[size];
+        const key = sorts.join(',');
+        let memo = this.sequences.get(key);
+        if (!memo) this.sequences.set(key, memo = []);
+        if (memo[size] !== undefined) return memo[size];
+        let total = 0n;
+        const tail = sorts.slice(1);
+        for (let k = 1; k <= size - tail.length; k++) {
+          if (head[k] !== 0n) total += head[k] * this.sequence(tail, size - k);
+        }
+        return memo[size] = total;
+      }
+
+      encodeTree(integer) {
+        let rank = integer < 0n ? -2n * integer - 1n : 2n * integer;
+        for (let size = 1; ; size++) {
+          this.ensure(size);
+          const roots = this.rootCount(size);
+          if (rank < roots) return this.unrank(E, size, rank, true);
+          rank -= roots;
+        }
+      }
+
+      rootCount(size) {
+        return this.counts[E][size] - this.numbers.count(size);
+      }
+
+      unrank(sort, size, rank, root = false) {
+        for (const rule of RULES[sort]) {
+          if (root && rule === NUMBER) continue;
+          const count = this.countRule(rule, size);
+          if (rank >= count) {
+            rank -= count;
+            continue;
+          }
+          if (rule === NUMBER) return { rule, literal: this.numbers.unrank(size, rank) };
+          if (rule === VARIABLE) return { rule, literal: this.variables.unrank(size / 2, rank) };
+          return { rule, children: this.unrankChildren(rule.children, size - rule.weight, rank) };
+        }
+        throw new RangeError('Invalid expression rank');
+      }
+
+      unrankChildren(sorts, size, rank) {
+        const children = [];
+        for (let i = 0; i < sorts.length; i++) {
+          const sort = sorts[i], tail = sorts.slice(i + 1);
+          // Each block contains every pair of a head tree and a tail sequence.
+          for (let k = 1; k <= size - tail.length; k++) {
+            const count = this.sequence(tail, size - k);
+            const block = this.counts[sort][k] * count;
+            if (rank < block) {
+              children.push(this.unrank(sort, k, rank / count));
+              rank %= count;
+              size -= k;
+              break;
+            }
+            rank -= block;
+          }
+          if (children.length !== i + 1) throw new RangeError('Invalid child rank');
+        }
+        return children;
+      }
+
+      decodeTree(tree) {
+        const { size, index } = this.rank(tree, true);
+        let rank = index;
+        for (let k = 1; k < size; k++) rank += this.rootCount(k);
+        return rank % 2n === 0n ? rank / 2n : -(rank / 2n) - 1n;
+      }
+
+      rank({ rule, literal, children }, root = false) {
+        if (root && rule === NUMBER) throw new SyntaxError('Bare number is not an encoding');
+        let size, index;
+        if (rule === NUMBER || rule === VARIABLE) {
+          size = literal.length * (rule === VARIABLE ? 2 : 1);
+          index = (rule === VARIABLE ? this.variables : this.numbers).rank(literal);
+          this.ensure(size);
+        } else {
+          const ranked = children.map(child => this.rank(child));
+          const childSize = ranked.reduce((sum, child) => sum + child.size, 0);
+          size = rule.weight + childSize;
+          this.ensure(size);
+          index = this.rankChildren(rule.children, ranked, childSize);
+        }
+        for (const prior of RULES[rule.sort]) {
+          if (prior === rule) break;
+          if (!root || prior !== NUMBER) index += this.countRule(prior, size);
+        }
+        return { size, index };
+      }
+
+      rankChildren(sorts, ranked, size) {
+        let index = 0n;
+        for (let i = 0; i < sorts.length; i++) {
+          const { size: headSize, index: headIndex } = ranked[i];
+          const tail = sorts.slice(i + 1), head = this.counts[sorts[i]];
+          for (let k = 1; k < headSize; k++) {
+            if (head[k] !== 0n) index += head[k] * this.sequence(tail, size - k);
+          }
+          size -= headSize;
+          index += headIndex * this.sequence(tail, size);
+        }
+        return index;
+      }
+    }
+
+    const GREEK = new Map([
+      'alpha', 'delta', 'epsilon', 'varepsilon', 'eta', 'theta', 'vartheta', 'iota', 'kappa', 'varkappa',
+      'lambda', 'mu', 'nu', 'xi', 'rho', 'varrho', 'sigma', 'varsigma', 'tau', 'upsilon', 'chi', 'omega',
+      'Delta', 'Theta', 'Lambda', 'Xi', 'Pi', 'Sigma', 'Upsilon', 'Phi', 'Psi', 'Omega',
+    ].map(name => [name, '\\' + name]));
+    GREEK.set('greek_beta', R`\beta`);
+
+    const ADD = 10, MUL = 20, UNARY = 30, POW = 40, POSTFIX = 50;
+    const PRECEDENCE = new Map([
+      ['add', ADD], ['sub', ADD], ['mul', MUL], ['pos', UNARY], ['neg', UNARY], ['pow', POW],
+      ['postfix_factorial', POSTFIX], ['double_factorial', POSTFIX],
+    ]);
+
+    function parens(tex) {
+      return LP + tex + RP;
+    }
+
+    function at(node, minimum, tex) {
+      const rendered = tex(node);
+      return (PRECEDENCE.get(node.rule.name) ?? 60) < minimum ? parens(rendered) : rendered;
+    }
+
+    function product(a, b, tex) {
+      const x = at(a, MUL, tex), y = at(b, MUL + 1, tex);
+      const first = y[0], last = x[x.length - 1];
+      if (DIGIT.test(first) || first === '.' || first === '+' || first === '-'
+          || y.startsWith(R`\left|`) || y.startsWith(R`\lvert`) || y.startsWith(R`\frac`))
+        return x + R`\cdot ` + y;
+      if ((LETTER.test(last) && LETTER.test(first)) || ((first === 'e' || first === 'E') && DIGIT.test(last)))
+        return x + ' ' + y;
+      return x + y;
+    }
+
+    function factorialBase(node, tex) {
+      const name = node.rule.name;
+      return name === 'postfix_factorial' || name === 'double_factorial' || scientific(node)
+        ? parens(tex(node)) : at(node, POSTFIX, tex);
+    }
+
+    function additiveRight(node, tex) {
+      return node.rule.name === 'pos' || node.rule.name === 'neg' ? parens(tex(node)) : at(node, ADD + 1, tex);
+    }
+
+    function scientific(node) {
+      return node.rule === NUMBER && node.literal.includes('e');
+    }
+
+    function indexed(name, [index, argument], tex) {
+      return `${name}_{${tex(index)}}${parens(tex(argument))}`;
+    }
+
+    function variableTex(value) {
+      if (value.length === 1 && value !== 'G') return value;
+      if (GREEK.has(value)) return GREEK.get(value);
+      const underscore = value.lastIndexOf('_');
+      if (underscore > 0) {
+        const base = value.slice(0, underscore), suffix = value.slice(underscore + 1);
+        if (/^(?:0|[1-9][0-9]*|[A-Za-z]+)$/.test(suffix)) {
+          if (GREEK.has(base)) return `${GREEK.get(base)}_{${suffix}}`;
+          if (LETTER.test(base)) return `${base}_{${suffix}}`;
+        }
+      }
+      return R`\mathit{${value.replaceAll('_', R`\_`)}}`;
+    }
+
+    function render({ rule, literal, children }, tex, groupRootIndex) {
+      if (rule === NUMBER) {
+        const e = literal.indexOf('e');
+        return e < 0 ? literal : R`${literal.slice(0, e)}\times 10^{${literal.slice(e + 1)}}`;
+      }
+      if (rule === VARIABLE) return variableTex(literal);
+      const [a, b] = children;
+      switch (rule.name) {
+        case 'add': return at(a, ADD, tex) + '+' + additiveRight(b, tex);
+        case 'sub': return at(a, ADD, tex) + '-' + additiveRight(b, tex);
+        case 'mul': return product(a, b, tex);
+        case 'pow': {
+          const base = at(a, POW + 1, tex);
+          return `${scientific(a) ? parens(base) : base}^{${tex(b)}}`;
+        }
+        case 'pos': return '+' + at(a, UNARY, tex);
+        case 'neg': return '-' + at(a, UNARY, tex);
+        case 'postfix_factorial': return factorialBase(a, tex) + '!';
+        case 'double_factorial': return factorialBase(a, tex) + '!!';
+        case 'eq': {
+          const left = tex(a);
+          return parens(left + (left.endsWith('!') ? ' =' : '=') + tex(b));
+        }
+        case 'root': {
+          if (a.rule === NUMBER && a.literal === '3') return R`\operatorname{root}` + parens('3,' + tex(b));
+          const index = tex(a);
+          // Protect optional root indices containing another optional argument.
+          const degree = groupRootIndex && index.includes(']') ? `{${index}}` : index;
+          return R`\sqrt[${degree}]{${tex(b)}}`;
+        }
+        case 'asin': return R`\arcsin` + parens(tex(a));
+        case 'acos': return R`\arccos` + parens(tex(a));
+        case 'atan': return R`\arctan` + parens(tex(a));
+        case 'gamma': return R`\Gamma` + parens(tex(a));
+        case 'zeta': return R`\zeta` + parens(tex(a));
+        case 'digamma': return R`\psi` + parens(tex(a));
+        case 'polygamma': return R`\psi^{(${tex(a)})}` + parens(tex(b));
+        case 'beta': return R`\operatorname{B}` + parens(tex(a) + ',' + tex(b));
+        case 'besselj': return indexed(R`\mathrm{J}`, children, tex);
+        case 'bessely': return indexed(R`\mathrm{Y}`, children, tex);
+        case 'besseli': return indexed(R`\mathrm{I}`, children, tex);
+        case 'besselk': return indexed(R`\mathrm{K}`, children, tex);
+        case 'lambertw': return indexed(R`\mathrm{W}`, children, tex);
+        case 'polylog': return indexed(R`\operatorname{Li}`, children, tex);
+        case 'airy_ai': return R`\operatorname{Ai}` + parens(tex(a));
+        case 'airy_bi': return R`\operatorname{Bi}` + parens(tex(a));
+        default: {
+          let result = rule.parts[0];
+          for (let i = 0; i < children.length; i++) result += tex(children[i]) + rule.parts[i + 1];
+          return result;
+        }
+      }
+    }
+
+    const canonicalTex = node => render(node, canonicalTex, false);
+    const displayTex = node => render(node, displayTex, true);
+
+    const GREEK_VARIABLES = new Map([...GREEK].map(([name, tex]) => [tex.slice(1), name]));
+    const FUNCTION_ALIASES = new Map(Object.entries({
+      arcsin: 'asin', arccos: 'acos', arctan: 'atan', arccot: 'acot', arcsec: 'asec', arccsc: 'acsc',
+      arsinh: 'asinh', arcsinh: 'asinh', arcosh: 'acosh', arccosh: 'acosh', artanh: 'atanh', arctanh: 'atanh',
+      Gamma: 'gamma', Beta: 'beta', B: 'beta', Ai: 'airy_ai', Bi: 'airy_bi',
+    }));
+    const functionAlias = name => FUNCTION_ALIASES.get(name) ?? name;
+    const OPERATORS = new Set(['add', 'sub', 'mul', 'div', 'pow', 'pos', 'neg', 'postfix_factorial', 'piecewise']);
+    function isCallable(name) {
+      const rule = BY_NAME.get(name);
+      return rule?.sort === E && rule.children.length > 0 && !OPERATORS.has(name);
+    }
+
+    const SIZED = new Set([
+      'left', 'right', 'middle', 'big', 'Big', 'bigg', 'Bigg', 'bigl', 'bigr', 'Bigl', 'Bigr',
+      'biggl', 'biggr', 'Biggl', 'Biggr',
+    ]);
+    const SPACING = new Set([
+      ',', ';', ':', '!', ' ', 'quad', 'qquad', 'enspace', 'thinspace', 'medspace', 'thickspace',
+      'displaystyle', 'textstyle', 'scriptstyle', 'scriptscriptstyle', 'limits', 'nolimits',
+    ]);
+    const COMMANDS = new Map(Object.entries({
+      cdot: '*', times: '*', ast: '*', div: '/',
+      le: '<=', leq: '<=', leqslant: '<=', ge: '>=', geq: '>=', geqslant: '>=', ne: '!=', neq: '!=',
+      land: 'AND', wedge: 'AND', lor: 'OR', vee: 'OR', neg: 'NOT', lnot: 'NOT',
+      lvert: 'LBAR', vert: '|', rvert: 'RBAR',
+      lfloor: 'lfloor', rfloor: 'rfloor', lceil: 'lceil', rceil: 'rceil',
+      lparen: '(', rparen: ')', lbrack: '[', rbrack: ']',
+      pi: 'K:pi', phi: 'K:phi', varphi: 'K:phi', gamma: 'K:euler_gamma', Gamma: 'F:gamma', psi: 'PSI',
+      frac: 'FRAC', dfrac: 'FRAC', tfrac: 'FRAC', binom: 'BINOM', dbinom: 'BINOM', tbinom: 'BINOM',
+      sqrt: 'SQRT', log: 'LOG', '\\': 'ROW',
+    }));
+    const INDEXED = new Map([['J', 'besselj'], ['Y', 'bessely'], ['I', 'besseli'], ['K', 'besselk'], ['W', 'lambertw']]);
+    const UNICODE_TOKENS = new Map([
+      ['\u2212', '-'], ['\u00d7', '*'], ['\u00b7', '*'], ['\u22c5', '*'], ['\u00f7', '/'],
+      ['\u2264', '<='], ['\u2265', '>='], ['\u2260', '!='],
+      ['\u03c0', 'K:pi'], ['\u03c6', 'K:phi'], ['\u03d5', 'K:phi'], ['\u03b3', 'K:euler_gamma'],
+      ['\u2227', 'AND'], ['\u2228', 'OR'], ['\u00ac', 'NOT'],
+    ]);
+    const SCI = /((?:0|[1-9][0-9]*)(?:\.[0-9]+)?)[\t-\r ]*\\times[\t-\r ]*10[\t-\r ]*\^[\t-\r ]*\{[\t-\r ]*([+-]?(?:0|[1-9][0-9]*))[\t-\r ]*\}/y;
+    const DEC = /(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?/y;
+    const TEX_NUM = /(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:\\times 10\^\{[+-]?(?:0|[1-9][0-9]*)\})?/y;
+    const matchAt = (pattern, text, offset) => {
+      pattern.lastIndex = offset;
+      return pattern.exec(text);
+    };
+
+    function normalizeNumber(raw) {
+      const [mantissa, exponent] = raw.split(/[eE]/);
+      const [integer, fraction] = mantissa.split('.');
+      let value = integer.replace(/^0+(?!$)/, '') || '0';
+      if (fraction !== undefined) value += '.' + (fraction || '0');
+      if (exponent !== undefined) {
+        const sign = /^[+-]/.test(exponent) ? exponent[0] : '';
+        value += 'e' + sign + exponent.slice(sign.length).replace(/^0+(?!$)/, '');
+      }
+      if (!NUM.test(value)) throw new SyntaxError(`Invalid number: ${raw}`);
+      return value;
+    }
+
+    class TexLexer {
+      p = 0;
+
+      constructor(raw) {
+        const text = stripTex(raw);
+        const delimiters = [['$$', '$$'], ['$', '$'], [R`\[`, R`\]`], [R`\(`, R`\)`]];
+        const pair = delimiters.find(([a, b]) => text.length >= a.length + b.length
+          && text.startsWith(a) && text.endsWith(b));
+        this.input = pair ? text.slice(pair[0].length, -pair[1].length) : text;
+      }
+
+      error(message) {
+        return new SyntaxError(`${message} at offset ${this.p}`);
+      }
+
+      skipSpace() {
+        while (this.p < this.input.length && WHITESPACE.test(this.input[this.p])) this.p++;
+      }
+
+      groupText() {
+        this.skipSpace();
+        const text = this.input;
+        if (text[this.p++] !== '{') throw this.error('Expected braced text');
+        const start = this.p;
+        let depth = 1;
+        while (this.p < text.length) {
+          const c = text[this.p++];
+          if (c === '\\' && this.p < text.length) this.p++;
+          else if (c === '{') depth++;
+          else if (c === '}' && --depth === 0) return text.slice(start, this.p - 1);
+        }
+        throw this.error('Unclosed braced text');
+      }
+
+      command() {
+        const text = this.input, start = this.p;
+        if (start === text.length) throw this.error('Incomplete command');
+        if (LETTER.test(text[this.p])) while (LETTER.test(text[this.p])) this.p++;
+        else this.p++;
+        const cmd = text.slice(start, this.p);
+        if (SIZED.has(cmd)) {
+          this.skipSpace();
+          if (text[this.p] !== '|') return;
+          this.p++;
+          return cmd === 'right' || cmd.endsWith('r') ? 'RBAR' : 'LBAR';
+        }
+        if (SPACING.has(cmd)) return;
+        if (COMMANDS.has(cmd)) return COMMANDS.get(cmd);
+        if (cmd === 'operatorname') {
+          if (text[this.p] === '*') this.p++;
+          const name = stripTex(this.groupText().replaceAll(R`\_`, '_'));
+          return name === 'Li' ? 'INDEX:polylog' : 'F:' + functionAlias(name);
+        }
+        if (cmd === 'mathit' || cmd === 'mathrm' || cmd === 'mathnormal') {
+          const name = this.groupText().replaceAll(R`\_`, '_');
+          this.skipSpace();
+          if (cmd === 'mathrm' && INDEXED.has(name) && text[this.p] === '_') return 'INDEX:' + INDEXED.get(name);
+          if (cmd !== 'mathit' && name === 'e') return 'K:e';
+          if (cmd !== 'mathit' && name === 'G') return 'K:catalan';
+          return 'V:' + name;
+        }
+        if (cmd === 'begin' || cmd === 'end') {
+          if (stripTex(this.groupText()) !== 'cases') throw this.error('Only the cases environment is supported');
+          return cmd === 'begin' ? 'CASES' : 'ENDCASES';
+        }
+        if (cmd === 'text') {
+          const name = stripTex(this.groupText());
+          if (name === 'if') return 'IF';
+          if (name === 'otherwise' || name === 'else') return 'ELSE';
+          throw this.error('Unsupported text: ' + name);
+        }
+        if (GREEK_VARIABLES.has(cmd)) return 'V:' + GREEK_VARIABLES.get(cmd);
+        const name = functionAlias(cmd);
+        if (isCallable(name)) return 'F:' + name;
+        throw this.error('Unsupported LaTeX command \\' + cmd);
+      }
+
+      lex() {
+        const tokens = [], text = this.input;
+        while (this.p < text.length) {
+          this.skipSpace();
+          if (this.p === text.length) break;
+          const start = this.p, c = text[this.p++];
+          let token;
+          if (DIGIT.test(c) || c === '.') {
+            const sci = matchAt(SCI, text, start);
+            const match = sci ?? matchAt(DEC, text, start);
+            if (!match) {
+              this.p = start;
+              throw this.error('Invalid number');
+            }
+            this.p = start + match[0].length;
+            token = 'N:' + (sci ? `${sci[1]}e${sci[2]}` : normalizeNumber(match[0]));
+          } else if (c === '\\') token = this.command();
+          else if (LETTER.test(c)) token = c === 'e' ? 'K:e' : c === 'G' ? 'K:catalan' : 'V:' + c;
+          else if ('<>!='.includes(c) && text[this.p] === '=') {
+            this.p++;
+            token = c === '=' ? '=' : c + '=';
+          } else if ((c === '&' || c === '|') && text[this.p] === c) {
+            this.p++;
+            token = c === '&' ? 'AND' : 'OR';
+          } else token = UNICODE_TOKENS.get(c) ?? c;
+          if (token !== undefined) tokens.push([token, start]);
+        }
+        tokens.push(['EOF', this.p]);
+        return tokens;
+      }
+    }
+
+    const GROUPS = new Map([['(', ')'], ['{', '}'], ['[', ']']]);
+    const ATOMS = new Set(['FRAC', 'SQRT', 'BINOM', 'LOG', 'PSI', 'LBAR', 'lfloor', 'lceil', 'CASES']);
+    const RELATIONS = new Map(Object.entries({ '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge', '=': 'eq', '!=': 'ne' }));
+    const INFIX = new Map([['+', ['add', ADD]], ['-', ['sub', ADD]], ['*', ['mul', MUL]], ['/', ['div', MUL]]]);
+
+    class TexParser {
+      p = 0;
+      barDepth = 0;
+
+      constructor(text) { this.tokens = new TexLexer(text).lex(); }
+      peek() { return this.tokens[this.p][0]; }
+      pop() {
+        const token = this.peek();
+        if (token !== 'EOF') this.p++;
+        return token;
+      }
+      take(token) {
+        if (this.peek() !== token) return false;
+        this.p++;
+        return true;
+      }
+      need(token) {
+        if (!this.take(token)) throw this.error('Expected ' + token);
+      }
+      error(message) {
+        return new SyntaxError(`${message} at offset ${this.tokens[this.p][1]} (found ${this.peek()})`);
+      }
+
+      parse() {
+        const tree = this.expression(0);
+        this.need('EOF');
+        return tree;
+      }
+
+      startAtom(token) {
+        return /^(?:[NVKF]:|INDEX:)/.test(token) || GROUPS.has(token) || ATOMS.has(token)
+          || token === '|' && this.barDepth === 0;
+      }
+
+      expression(min) {
+        let left = this.prefix();
+        while (true) {
+          const token = this.peek();
+          if (token === '!' && POSTFIX >= min) {
+            this.p++;
+            left = node(this.take('!') ? 'double_factorial' : 'postfix_factorial', left);
+          } else if (token === '^' && POW >= min) {
+            this.p++;
+            left = node('pow', left, this.script());
+          } else if (INFIX.has(token)) {
+            const [op, prec] = INFIX.get(token);
+            if (prec < min) break;
+            this.p++;
+            left = node(op, left, this.expression(prec + 1));
+          } else if (MUL >= min && this.startAtom(token)) {
+            left = node('mul', left, this.expression(MUL + 1));
+          } else break;
+        }
+        return left;
+      }
+
+      script() { return this.peek() === '{' ? this.group() : this.expression(POW); }
+      argument() { return GROUPS.has(this.peek()) ? this.group() : this.expression(POW); }
+      group() {
+        const close = GROUPS.get(this.pop());
+        if (!close) throw this.error('Expected group');
+        const tree = this.expression(0);
+        this.need(close);
+        return tree;
+      }
+
+      subscriptPart(token) {
+        if (token.startsWith('N:') || token.startsWith('V:')) return token.slice(2);
+        if (token === 'K:e') return 'e';
+        if (token === 'K:catalan') return 'G';
+        if (token === '_') return token;
+        throw this.error('Only identifier subscripts are representable');
+      }
+
+      subscript() {
+        let value = '';
+        if (this.take('{')) {
+          while (this.peek() !== '}' && this.peek() !== 'EOF') value += this.subscriptPart(this.pop());
+          this.need('}');
+        } else value = this.subscriptPart(this.pop());
+        if (!value) throw this.error('Empty subscript');
+        return value;
+      }
+
+      identifier(name) {
+        if (!validVariable(name)) throw this.error('Unsupported variable ' + name);
+        return variable(name);
+      }
+
+      prefix() {
+        if (this.take('+')) return node('pos', this.expression(UNARY));
+        if (this.take('-')) return node('neg', this.expression(UNARY));
+        const token = this.peek();
+        if (token.startsWith('N:')) return number(this.pop().slice(2));
+        if (token.startsWith('V:')) {
+          let name = this.pop().slice(2);
+          while (this.take('_')) name += '_' + this.subscript();
+          return this.identifier(name);
+        }
+        if (token.startsWith('K:')) {
+          this.p++;
+          if (!this.take('_')) return node(token.slice(2));
+          if (token === 'K:e' || token === 'K:catalan')
+            return this.identifier((token === 'K:e' ? 'e' : 'G') + '_' + this.subscript());
+          throw this.error('This constant cannot carry an identifier subscript');
+        }
+        if (GROUPS.has(token)) return this.group();
+        if (this.take('FRAC')) return node('div', this.group(), this.group());
+        if (this.take('BINOM')) return node('binomial', this.group(), this.group());
+        if (this.take('SQRT')) {
+          if (this.peek() !== '[') return node('sqrt', this.argument());
+          const degree = this.group(), radicand = this.argument();
+          return degree.rule === NUMBER && degree.literal === '3'
+            ? node('cbrt', radicand) : node('root', degree, radicand);
+        }
+        if (this.take('LOG')) return node('log', this.take('_') ? this.script() : number('10'), this.argument());
+        if (this.take('PSI')) return this.take('^')
+          ? node('polygamma', this.script(), this.argument()) : node('digamma', this.argument());
+        if (this.take('LBAR')) return this.delimited('abs', 'RBAR');
+        if (this.take('|')) {
+          this.barDepth++;
+          try { return this.delimited('abs', '|'); } finally { this.barDepth--; }
+        }
+        if (this.take('lfloor')) return this.delimited('floor', 'rfloor');
+        if (this.take('lceil')) return this.delimited('ceil', 'rceil');
+        if (this.take('CASES')) return this.cases();
+        if (token.startsWith('INDEX:')) {
+          this.p++;
+          this.need('_');
+          return node(token.slice(6), this.script(), this.argument());
+        }
+        if (token.startsWith('F:')) return this.call(this.pop().slice(2));
+        throw this.error('Expected expression');
+      }
+
+      delimited(name, close) {
+        const arg = this.expression(0);
+        this.need(close);
+        return node(name, arg);
+      }
+
+      call(name) {
+        if (!isCallable(name)) throw this.error('Unsupported function ' + name);
+        const rule = BY_NAME.get(name), power = this.take('^') ? this.script() : null;
+        const args = [];
+        const close = this.take('(') ? ')' : this.take('{') ? '}' : null;
+        if (close) {
+          do { args.push(this.expression(0)); } while (this.take(','));
+          this.need(close);
+        } else {
+          if (rule.children.length !== 1 || rule.children[0] !== E)
+            throw this.error('This function requires a parenthesized argument list');
+          args.push(this.argument());
+        }
+        let result;
+        if (name === 'min' || name === 'max') {
+          let list = node('args_one', args.at(-1));
+          for (let i = args.length - 2; i >= 0; i--) list = node('args_more', args[i], list);
+          result = node(name, list);
+        } else {
+          if (args.length !== rule.children.length || rule.children.some(sort => sort !== E))
+            throw this.error('Wrong argument count for ' + name);
+          result = { rule, children: args };
+        }
+        return power ? node('pow', result, power) : result;
+      }
+
+      condition() {
+        let tree = this.and();
+        while (this.take('OR')) tree = node('or', tree, this.and());
+        return tree;
+      }
+
+      and() {
+        let tree = this.conditionAtom();
+        while (this.take('AND')) tree = node('and', tree, this.conditionAtom());
+        return tree;
+      }
+
+      conditionAtom() {
+        if (this.take('NOT')) return node('not', this.conditionAtom());
+        const close = GROUPS.get(this.peek());
+        if (close) {
+          const before = this.p++;
+          try {
+            const tree = this.condition();
+            this.need(close);
+            return tree;
+          } catch (error) {
+            if (!(error instanceof SyntaxError)) throw error;
+            this.p = before;
+          }
+        }
+        const left = this.expression(0), op = RELATIONS.get(this.pop());
+        if (!op) throw this.error('Expected comparison');
+        return node(op, left, this.expression(0));
+      }
+
+      cases() {
+        const branches = [];
+        while (true) {
+          const value = this.expression(0);
+          this.need('&');
+          if (this.take('ELSE')) {
+            if (!branches.length) throw this.error('Expected at least one conditional branch');
+            this.take('ROW');
+            this.need('ENDCASES');
+            let list = node('branches_one', ...branches.at(-1));
+            for (let i = branches.length - 2; i >= 0; i--) list = node('branches_more', ...branches[i], list);
+            return node('piecewise', list, value);
+          }
+          this.take('IF');
+          branches.push([value, this.condition()]);
+          this.need('ROW');
+        }
+      }
+    }
+
+    function legacyTex({ rule, literal, children }) {
+      if (rule === NUMBER) return canonicalTex({ rule, literal });
+      if (rule === VARIABLE) return R`\mathit{${literal.replaceAll('_', R`\_`)}}`;
+      return children.reduce((text, child, i) => text + legacyTex(child) + rule.parts[i + 1], rule.parts[0]);
+    }
+
+    class LegacyTexParser {
+      memo = RULES.map(() => new Map());
+
+      constructor(text) { this.text = text; }
+
+      parse(sort, offset) {
+        const memo = this.memo[sort];
+        if (memo.has(offset)) return memo.get(offset);
+        for (const rule of RULES[sort]) {
+          const result = this.parseRule(rule, offset);
+          if (result) {
+            memo.set(offset, result);
+            return result;
+          }
+        }
+        memo.set(offset, null);
+        return null;
+      }
+
+      parseRule(rule, offset) {
+        const text = this.text;
+        if (rule === NUMBER) {
+          const match = matchAt(TEX_NUM, text, offset);
+          if (!match) return null;
+          return [number(match[0].replace(R`\times 10^{`, 'e').replace('}', '')), offset + match[0].length];
+        }
+        if (rule === VARIABLE) {
+          const start = R`\mathit{`;
+          if (!text.startsWith(start, offset)) return null;
+          const end = text.indexOf('}', offset + start.length);
+          if (end < 0) return null;
+          const value = text.slice(offset + start.length, end).replaceAll(R`\_`, '_');
+          return validVariable(value) ? [variable(value), end + 1] : null;
+        }
+        const children = [];
+        for (let i = 0; i < rule.parts.length; i++) {
+          const part = rule.parts[i];
+          if (!text.startsWith(part, offset)) return null;
+          offset += part.length;
+          if (i < rule.children.length) {
+            const child = this.parse(rule.children[i], offset);
+            if (!child) return null;
+            children.push(child[0]);
+            offset = child[1];
+          }
+        }
+        return [{ rule, children }, offset];
+      }
+    }
+
+    function parseExpression(text) {
+      // Java gives exact historical encodings precedence over conventional notation.
+      const legacy = new LegacyTexParser(text).parse(E, 0);
+      return legacy?.[1] === text.length && legacyTex(legacy[0]) === text
+        ? legacy[0] : new TexParser(text).parse();
+    }
+
+    const codec = new Codec();
+    self.onmessage = ({ data }) => {
+      const source = stripTex(data);
+      const decoding = !INTEGER.test(source);
+      try {
+        if (decoding) {
+          self.postMessage({ latex: codec.decodeTree(parseExpression(data)).toString(), integer: true });
+        } else {
+          const tree = codec.encodeTree(BigInt(source));
+          const latex = canonicalTex(tree);
+          self.postMessage({ latex, display: latex.includes(R`\sqrt[`) ? displayTex(tree) : latex });
+        }
+      } catch (error) {
+        self.postMessage({ error: error.message, decoding });
+      }
+    };
+  </script>
+
+  <script>
+    const mathJaxReady = new Promise((resolve, reject) => {
+      globalThis.MathJax = {
+        startup: { typeset: false },
+        loader: { failed: reject },
+        options: { enableMenu: false },
+        tex: { packages: { '[-]': ['noundefined', 'noerrors'] }, maxBuffer: 64 * 1024 },
+        svg: { fontCache: 'local' },
+      };
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-svg.js';
+      script.crossOrigin = 'anonymous';
+      script.onload = () => {
+        const mathJax = globalThis.MathJax;
+        if (!mathJax.startup?.promise) {
+          reject(new Error('MathJax startup unavailable'));
+          return;
+        }
+        mathJax.startup.promise.then(() => {
+          document.head.append(mathJax.svgStylesheet());
+          return mathJax;
+        }).then(resolve, reject);
+      };
+      script.onerror = () => reject(new Error('MathJax could not be loaded'));
+      document.head.append(script);
+    });
+    mathJaxReady.catch(() => {});
+
+    const viewport = document.querySelector('#viewport');
+    const plane = document.querySelector('#plane');
+    const entry = document.querySelector('#entry');
+    const input = document.querySelector('#integer');
+    const caret = document.querySelector('#caret');
+    const caretMirror = document.querySelector('#caret-mirror');
+    const caretText = caretMirror.appendChild(document.createTextNode(''));
+    const caretRange = document.createRange();
+    const expression = document.querySelector('#expression');
+    const copyLatex = document.querySelector('#copy-latex');
+    const download = document.querySelector('#download');
+    const copyTitle = copyLatex.title;
+    const downloadTitle = download.title;
+    const workerSource = new Blob([document.querySelector('#codec').textContent], { type: 'text/javascript' });
+    let inputLength = 0, inputRevision = 0;
+    let composing = false;
+    let caretFrame = 0, revealCaret = false;
+    let worker;
+    let calculating = false, submission = 0, clearedAt = 0;
+    let displayedFormula, exporting = false, copyFeedback;
+    const view = { x: 0, y: 0, zoom: 0 };
+    const panTarget = { x: 0, y: 0 };
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    const minZoom = Math.log(0.08), maxZoom = Math.log(5);
+    let bounds, geometry;
+    let targetZoom = 0, zoomAnchor;
+    let returningHome = false;
+    let viewFrame = 0, lastViewTime = 0;
+    let drag;
+
+    function clamp(value, min, max) {
+      return Math.min(max, Math.max(min, value));
+    }
+
+    function viewBounds(scale) {
+      const { left, right, top, bottom, width, height, gutter } = geometry;
+      const startX = gutter - left * scale, endX = width - gutter - right * scale;
+      const startY = gutter - top * scale, endY = height - gutter - bottom * scale;
+      return {
+        minX: Math.min(startX, endX), maxX: Math.max(startX, endX), panX: startX - endX > 0.5,
+        minY: Math.min(startY, endY), maxY: Math.max(startY, endY), panY: startY - endY > 0.5,
+      };
+    }
+
+    function paintView(x, y, zoom = view.zoom) {
+      const scale = Math.exp(zoom);
+      const next = viewBounds(scale);
+      if (!bounds || bounds.panX !== next.panX || bounds.panY !== next.panY)
+        viewport.classList.toggle('can-pan', next.panX || next.panY);
+      bounds = next;
+      view.x = clamp(x, bounds.minX, bounds.maxX);
+      view.y = clamp(y, bounds.minY, bounds.maxY);
+      if (view.zoom !== zoom) plane.style.setProperty('--scale', String(scale));
+      view.zoom = zoom;
+      plane.style.left = `${view.x}px`;
+      plane.style.top = `${view.y}px`;
+    }
+
+    function ease(current, target, elapsed, time, epsilon) {
+      const remaining = (current - target) * Math.exp(-elapsed / time);
+      return Math.abs(remaining) < epsilon || reducedMotion.matches ? target : target + remaining;
+    }
+
+    function queueView() {
+      if (!viewFrame) viewFrame = requestAnimationFrame(animateView);
+    }
+
+    function animateView(now) {
+      viewFrame = 0;
+      const elapsed = lastViewTime ? Math.min(now - lastViewTime, 50) : 1000 / 60;
+      lastViewTime = now;
+      if (returningHome) {
+        const home = viewBounds(1);
+        const homeX = clamp(0, home.minX, home.maxX), homeY = clamp(0, home.minY, home.maxY);
+        const x = ease(view.x, homeX, elapsed, 72, 0.15);
+        const y = ease(view.y, homeY, elapsed, 72, 0.15);
+        const zoom = ease(view.zoom, 0, elapsed, 72, 0.0003);
+        paintView(x, y, zoom);
+        panTarget.x = view.x;
+        panTarget.y = view.y;
+        returningHome = x !== homeX || y !== homeY || zoom !== 0;
+      } else if (zoomAnchor) {
+        const zoom = ease(view.zoom, targetZoom, elapsed, 65, 0.0005);
+        const scale = Math.exp(zoom);
+        paintView(zoomAnchor.x - zoomAnchor.worldX * scale, zoomAnchor.y - zoomAnchor.worldY * scale, zoom);
+        panTarget.x = view.x;
+        panTarget.y = view.y;
+        if (zoom === targetZoom) zoomAnchor = undefined;
+      } else {
+        paintView(ease(view.x, panTarget.x, elapsed, 25, 0.15), ease(view.y, panTarget.y, elapsed, 25, 0.15));
+      }
+      const moving = returningHome || zoomAnchor || view.x !== panTarget.x || view.y !== panTarget.y;
+      if (moving) queueView();
+      else lastViewTime = 0;
+    }
+
+    function fitViewBounds() {
+      const width = viewport.clientWidth, height = viewport.clientHeight;
+      plane.style.setProperty('--plane-width', `${width}px`);
+      plane.style.setProperty('--plane-height', `${height}px`);
+      const scale = Math.exp(view.zoom);
+      plane.style.setProperty('--expression-height', `${expression.getBoundingClientRect().height / scale}px`);
+      const origin = plane.getBoundingClientRect();
+      const field = entry.getBoundingClientRect();
+      const formula = expression.hasChildNodes() ? expression.getBoundingClientRect() : field;
+      // Limit the extra filter buffer even at maximum zoom.
+      expression.classList.toggle('soften-edges', formula.width / scale <= 256 && formula.height / scale <= 256);
+      const gutter = Math.min(width / 4, height / 4, parseFloat(getComputedStyle(viewport).getPropertyValue('--gutter')));
+      // Measure the content once in plane coordinates, not during animation.
+      geometry = {
+        left: (Math.min(field.left, formula.left) - origin.left) / scale,
+        right: (Math.max(field.right, formula.right) - origin.left) / scale,
+        top: (Math.min(field.top, formula.top) - origin.top) / scale,
+        bottom: (Math.max(field.bottom, formula.bottom) - origin.top) / scale,
+        width, height, gutter,
+      };
+      const next = viewBounds(scale);
+      const centerX = view.zoom === 0 && bounds?.panX && !next.panX;
+      const centerY = view.zoom === 0 && bounds?.panY && !next.panY;
+      paintView(centerX ? 0 : view.x, centerY ? 0 : view.y);
+      panTarget.x = centerX ? view.x : clamp(panTarget.x, bounds.minX, bounds.maxX);
+      panTarget.y = centerY ? view.y : clamp(panTarget.y, bounds.minY, bounds.maxY);
+    }
+
+    fitViewBounds();
+    new ResizeObserver(fitViewBounds).observe(viewport);
+
+    viewport.addEventListener('pointerdown', event => {
+      if (drag || event.pointerType !== 'mouse' || event.button !== 0 || event.target === input
+          || !viewport.classList.contains('can-pan')) return;
+      input.blur();
+      event.preventDefault();
+      returningHome = false;
+      zoomAnchor = undefined;
+      targetZoom = view.zoom;
+      panTarget.x = view.x;
+      panTarget.y = view.y;
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      viewport.setPointerCapture(drag.id);
+      viewport.classList.add('is-panning');
+    });
+
+    viewport.addEventListener('pointermove', event => {
+      if (event.pointerId !== drag?.id) return;
+      if (bounds.panX) panTarget.x = clamp(panTarget.x + event.clientX - drag.x, bounds.minX, bounds.maxX);
+      if (bounds.panY) panTarget.y = clamp(panTarget.y + event.clientY - drag.y, bounds.minY, bounds.maxY);
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      queueView();
+    });
+
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      viewport.addEventListener(type, event => {
+        if (event.pointerId !== drag?.id) return;
+        drag = undefined;
+        viewport.classList.remove('is-panning');
+      });
+    }
+
+    viewport.addEventListener('dblclick', event => {
+      if (event.button !== 0) return;
+      // Pointer capture can retarget the event to the viewport after a drag.
+      const hit = document.elementFromPoint(event.clientX, event.clientY);
+      if (!hit || hit.closest('.entry') || (expression.hasChildNodes() && expression.contains(hit))) return;
+      zoomAnchor = undefined;
+      targetZoom = 0;
+      returningHome = true;
+      queueView();
+    });
+
+    window.addEventListener('wheel', event => {
+      event.preventDefault();
+      if (drag || !event.deltaY) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? geometry.height : 1;
+      const delta = clamp(event.deltaY * unit, -240, 240);
+      const base = returningHome ? view.zoom : targetZoom;
+      const desired = clamp(base - delta * 0.0018, minZoom, maxZoom);
+      if (desired === base) return;
+      const scale = Math.exp(view.zoom);
+      const x = event.clientX, y = event.clientY;
+      if (!zoomAnchor || zoomAnchor.x !== x || zoomAnchor.y !== y) {
+        zoomAnchor = { x, y, worldX: (x - view.x) / scale, worldY: (y - view.y) / scale };
+      }
+      returningHome = false;
+      targetZoom = desired;
+      queueView();
+    }, { passive: false });
+
+    input.addEventListener('focus', () => {
+      const field = entry.getBoundingClientRect();
+      const dx = field.width <= geometry.width
+        ? Math.max(0, -field.left) - Math.max(0, field.right - geometry.width)
+        : Math.max(0, -field.right + geometry.gutter) - Math.max(0, field.left - geometry.width + geometry.gutter);
+      const dy = field.height <= geometry.height
+        ? Math.max(0, -field.top) - Math.max(0, field.bottom - geometry.height)
+        : Math.max(0, -field.bottom + geometry.gutter) - Math.max(0, field.top - geometry.height + geometry.gutter);
+      if (!dx && !dy) return;
+      returningHome = false;
+      zoomAnchor = undefined;
+      targetZoom = view.zoom;
+      panTarget.x = clamp(view.x + dx, bounds.minX, bounds.maxX);
+      panTarget.y = clamp(view.y + dy, bounds.minY, bounds.maxY);
+      queueView();
+    });
+
+    function queueCaret() {
+      if (caretFrame) return;
+      caretFrame = requestAnimationFrame(() => {
+        caretFrame = 0;
+        const reveal = revealCaret;
+        revealCaret = false;
+        caret.hidden = document.activeElement !== input || composing
+          || input.selectionStart !== input.selectionEnd;
+        if (caret.hidden) return;
+
+        const style = getComputedStyle(input);
+        const start = parseFloat(style.paddingLeft);
+        const width = input.getBoundingClientRect().width - start - parseFloat(style.paddingRight);
+        const index = input.selectionEnd;
+        if (caretText.data !== input.value) caretText.data = input.value;
+        caretRange.setStart(caretText, 0);
+        caretRange.setEnd(caretText, index);
+        const offset = caretRange.getBoundingClientRect().width;
+        if (reveal) {
+          if (offset < input.scrollLeft) input.scrollLeft = Math.floor(offset);
+          else if (offset > input.scrollLeft + width) input.scrollLeft = Math.ceil(offset - width);
+        }
+        const position = offset - input.scrollLeft;
+        if (position < -1 || position > width + 1) {
+          caret.hidden = true;
+          return;
+        }
+        caret.style.left = `${start + position}px`;
+        const blink = caret.getAnimations()[0];
+        if (blink) blink.currentTime = 0;
+      });
+    }
+
+    for (const event of ['focus', 'blur', 'selectionchange', 'scroll', 'keyup', 'click']) {
+      input.addEventListener(event, queueCaret);
+    }
+    new ResizeObserver(() => {
+      revealCaret = true;
+      queueCaret();
+    }).observe(input);
+    queueCaret();
+
+    function syncInput() {
+      inputRevision++;
+      const length = input.value.length;
+      if (length !== inputLength) {
+        inputLength = length;
+        entry.style.setProperty('--length', length);
+        fitViewBounds();
+      }
+      queueCaret();
+    }
+
+    input.addEventListener('paste', event => {
+      const text = event.clipboardData?.getData('text/plain');
+      if (!text || !/[\r\n]/.test(text)) return;
+      event.preventDefault();
+      input.setRangeText(text.replace(/\r\n?|\n/g, ' '), input.selectionStart, input.selectionEnd, 'end');
+      syncInput();
+    });
+    input.addEventListener('input', event => {
+      if (!event.isComposing) syncInput();
+    });
+    input.addEventListener('compositionstart', () => {
+      composing = true;
+      queueCaret();
+    });
+    input.addEventListener('compositionend', () => {
+      composing = false;
+      syncInput();
+    });
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && (event.isComposing || composing)) event.preventDefault();
+    });
+
+    function resetDownloadFeedback() {
+      download.title = downloadTitle;
+      download.classList.remove('failed');
+    }
+
+    function resetCopyFeedback() {
+      clearTimeout(copyFeedback);
+      copyLatex.title = copyTitle;
+      copyLatex.setAttribute('aria-label', copyTitle);
+      copyLatex.classList.remove('copied', 'failed');
+    }
+
+    function setDisplayedFormula(formula) {
+      displayedFormula = formula;
+      copyLatex.disabled = !formula;
+      download.disabled = exporting || !formula?.svg;
+      resetCopyFeedback();
+      resetDownloadFeedback();
+    }
+
+    async function copyText(text) {
+      if (navigator.clipboard) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return;
+        } catch {
+          // Local files can deny the async clipboard API.
+        }
+      }
+      const focused = document.activeElement;
+      const buffer = document.createElement('textarea');
+      buffer.className = 'clipboard-buffer';
+      buffer.readOnly = true;
+      buffer.tabIndex = -1;
+      buffer.value = text;
+      document.body.append(buffer);
+      try {
+        buffer.focus({ preventScroll: true });
+        buffer.select();
+        if (!document.execCommand('copy')) throw new Error('Could not copy LaTeX');
+      } finally {
+        buffer.remove();
+        focused?.focus({ preventScroll: true });
+      }
+    }
+
+    copyLatex.addEventListener('click', async () => {
+      const formula = displayedFormula;
+      if (!formula) return;
+      resetCopyFeedback();
+      let copied = false;
+      try {
+        await copyText(formula.latex);
+        copied = true;
+      } catch (error) {
+        console.error(error);
+      }
+      if (displayedFormula !== formula) return;
+      const label = copied ? '\u5df2\u590d\u5236 LaTeX' : '\u590d\u5236\u5931\u8d25\uff0c\u8bf7\u91cd\u8bd5';
+      copyLatex.title = label;
+      copyLatex.setAttribute('aria-label', label);
+      copyLatex.classList.toggle('copied', copied);
+      copyLatex.classList.toggle('failed', !copied);
+      clearTimeout(copyFeedback);
+      copyFeedback = setTimeout(resetCopyFeedback, 1500);
+    });
+
+    const pngLatexKeyword = 'LaTeX\0';
+    const pngHeaderEnd = 8 + 12 + 13; // Signature and IHDR
+
+    function pngCrc(bytes) {
+      let crc = 0xffffffff;
+      for (const byte of bytes) {
+        crc ^= byte;
+        for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+      }
+      return ~crc >>> 0;
+    }
+
+    function addLatexMetadata(png, latex) {
+      const text = new TextEncoder().encode(`${pngLatexKeyword}\0\0\0\0${latex}`);
+      const chunk = new Uint8Array(text.length + 12);
+      const fields = new DataView(chunk.buffer);
+      fields.setUint32(0, text.length);
+      chunk.set([105, 84, 88, 116], 4); // PNG iTXt
+      chunk.set(text, 8);
+      fields.setUint32(chunk.length - 4, pngCrc(chunk.subarray(4, -4)));
+      return new Blob([png.slice(0, pngHeaderEnd), chunk, png.slice(pngHeaderEnd)], { type: 'image/png' });
+    }
+
+    async function readPngLatexChunk(png, offset, next) {
+      const keywordEnd = offset + 8 + pngLatexKeyword.length;
+      if (next <= keywordEnd + 8) return;
+      const keyword = new Uint8Array(await png.slice(offset + 8, keywordEnd).arrayBuffer());
+      if (String.fromCharCode(...keyword) !== pngLatexKeyword) return;
+
+      const chunk = new Uint8Array(await png.slice(offset + 4, next).arrayBuffer());
+      const checksum = new DataView(chunk.buffer).getUint32(chunk.length - 4);
+      if (pngCrc(chunk.subarray(0, -4)) !== checksum) return;
+      const data = chunk.subarray(4, -4);
+      if (data[keyword.length] !== 0) return; // Only uncompressed iTXt.
+      const languageEnd = data.indexOf(0, keyword.length + 2);
+      const translationEnd = languageEnd < 0 ? -1 : data.indexOf(0, languageEnd + 1);
+      if (translationEnd < 0) return;
+      const text = data.subarray(translationEnd + 1);
+      if (text.includes(0)) return;
+      const latex = new TextDecoder('utf-8', { fatal: true }).decode(text);
+      if (latex.trim()) return latex;
+    }
+
+    async function readPngLatex(png) {
+      if (png.size < pngHeaderEnd) return;
+      const header = new DataView(await png.slice(0, pngHeaderEnd).arrayBuffer());
+      if (header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a
+          || header.getUint32(8) !== 13 || header.getUint32(12) !== 0x49484452) return;
+
+      let latex, hasImageData = false;
+      for (let offset = pngHeaderEnd; offset + 12 <= png.size;) {
+        const bytes = await png.slice(offset, offset + 8).arrayBuffer();
+        const size = new DataView(bytes).getUint32(0);
+        const next = offset + size + 12;
+        if (size > 0x7fffffff || next > png.size) return;
+        const type = String.fromCharCode(...new Uint8Array(bytes, 4));
+        if (type === 'IEND') return size === 0 && next === png.size && hasImageData ? latex : undefined;
+        if (type === 'IDAT') hasImageData = true;
+        if (type === 'iTXt' && !latex) latex = await readPngLatexChunk(png, offset, next);
+        offset = next;
+      }
+    }
+
+    window.addEventListener('dragover', event => {
+      if (!event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+    });
+
+    window.addEventListener('drop', async event => {
+      const files = event.dataTransfer?.files;
+      if (!files?.length) return;
+      event.preventDefault();
+      const revision = ++inputRevision;
+      if (files.length !== 1) return;
+      let latex;
+      try {
+        latex = await readPngLatex(files[0]);
+      } catch {
+        return;
+      }
+      if (!latex || revision !== inputRevision || composing) return;
+      input.value = latex.replace(/\r\n?|\n/g, ' ');
+      input.setSelectionRange(input.value.length, input.value.length);
+      revealCaret = true;
+      syncInput();
+      input.focus({ preventScroll: true });
+    });
+
+    async function makeFormulaPng({ svg, latex }) {
+      const bounds = svg.getBoundingClientRect();
+      // Keep the PNG at its original 34px baseline, independent of the view.
+      const exportScale = 34 / parseFloat(getComputedStyle(expression).fontSize);
+      const width = bounds.width * exportScale, height = bounds.height * exportScale;
+      if (!width || !height) throw new Error('Empty formula image');
+      const padding = 16;
+      const frameWidth = width + 2 * padding, frameHeight = height + 2 * padding;
+      const density = Math.min(3, 16384 / Math.max(frameWidth, frameHeight),
+        Math.sqrt(24000000 / (frameWidth * frameHeight)));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(frameWidth * density);
+      canvas.height = Math.ceil(frameHeight * density);
+      const context = canvas.getContext('2d');
+
+      const copy = svg.cloneNode(true);
+      copy.removeAttribute('xmlns');
+      copy.setAttribute('width', width * density);
+      copy.setAttribute('height', height * density);
+      copy.style.color = '#fff';
+      copy.style.shapeRendering = 'geometricPrecision';
+      const source = new Blob([new XMLSerializer().serializeToString(copy)], { type: 'image/svg+xml' });
+      const imageUrl = URL.createObjectURL(source);
+      try {
+        const image = new Image();
+        image.src = imageUrl;
+        await image.decode();
+        context.fillStyle = '#000';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, padding * density, padding * density, width * density, height * density);
+      } finally {
+        URL.revokeObjectURL(imageUrl);
+      }
+
+      const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!png) throw new Error('PNG encoding failed');
+      return addLatexMetadata(png, latex);
+    }
+
+    download.addEventListener('click', async () => {
+      const formula = displayedFormula;
+      if (!formula?.svg || exporting) return;
+      const clearRevision = clearedAt;
+      exporting = true;
+      download.disabled = true;
+      resetDownloadFeedback();
+      try {
+        const png = await makeFormulaPng(formula);
+        if (clearRevision !== clearedAt) return;
+        const url = URL.createObjectURL(png);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'ExpressionCodec.png';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      } catch (error) {
+        if (clearRevision !== clearedAt) return;
+        download.title = '\u4e0b\u8f7d\u5931\u8d25\uff0c\u8bf7\u91cd\u8bd5';
+        download.classList.add('failed');
+        console.error(error);
+      } finally {
+        exporting = false;
+        download.disabled = !displayedFormula?.svg;
+      }
+    });
+
+    function integerSvg(integer) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      const text = document.createElementNS(ns, 'text');
+      const font = '"Cambria Math", "Times New Roman", serif';
+      const em = 100;
+      const context = document.createElement('canvas').getContext('2d');
+      const digits = integer.replace('-', '\u2212');
+      context.font = `${em}px ${font}`;
+      const metrics = context.measureText(digits);
+      const left = Math.min(0, -metrics.actualBoundingBoxLeft);
+      const width = Math.max(metrics.width, metrics.actualBoundingBoxRight) - left + 2;
+      const inkHeight = metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent;
+      const height = Math.max(em, inkHeight + 4);
+
+      svg.setAttribute('width', `${width / em}em`);
+      svg.setAttribute('height', `${height / em}em`);
+      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', integer);
+      text.setAttribute('x', 1 - left);
+      text.setAttribute('y', (height - inkHeight) / 2 + metrics.actualBoundingBoxAscent);
+      text.setAttribute('font-family', font);
+      text.setAttribute('font-size', em);
+      text.setAttribute('fill', 'currentColor');
+      text.textContent = digits;
+      svg.append(text);
+      return svg;
+    }
+
+    async function renderFormula({ latex, display, integer }, revision) {
+      let content;
+      try {
+        if (integer) {
+          content = integerSvg(latex);
+        } else {
+          const mathJax = await mathJaxReady;
+          if (revision !== submission) return;
+          const formula = await mathJax.tex2svgPromise(display, { display: true });
+          if (!formula.querySelector('svg') || formula.querySelector('[data-mml-node="merror"]'))
+            throw new Error('MathJax could not render the formula');
+          content = formula;
+        }
+      } catch (error) {
+        if (revision !== submission) return;
+        console.warn(error);
+        content = latex;
+      }
+      if (revision !== submission) return;
+      expression.removeAttribute('title');
+      expression.replaceChildren(content);
+      const svg = expression.querySelector('svg');
+      setDisplayedFormula({ svg, latex });
+      fitViewBounds();
+      setPending(false);
+    }
+
+    function setPending(value) {
+      expression.setAttribute('aria-busy', String(value));
+    }
+
+    function showError(error, decoding) {
+      calculating = false;
+      expression.textContent = decoding ? '\u65e0\u6cd5\u89e3\u7801' : '\u8ba1\u7b97\u5931\u8d25';
+      expression.title = String(error);
+      setDisplayedFormula(undefined);
+      fitViewBounds();
+      setPending(false);
+      console.error(error);
+    }
+
+    function startWorker() {
+      const url = URL.createObjectURL(workerSource);
+      let current;
+      try {
+        current = new Worker(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      current.onmessage = ({ data }) => {
+        if (worker !== current) return;
+        calculating = false;
+        if (data.error) {
+          showError(data.error, data.decoding);
+          return;
+        }
+        renderFormula(data, submission);
+      };
+      current.onerror = event => {
+        if (worker !== current) return;
+        current.terminate();
+        worker = undefined;
+        showError(event.message);
+      };
+      return current;
+    }
+
+    entry.addEventListener('submit', event => {
+      event.preventDefault();
+      if (composing) return;
+      inputRevision++;
+      submission++;
+      if (calculating) {
+        worker.terminate();
+        worker = undefined;
+        calculating = false;
+      }
+      if (!input.value.trim()) {
+        clearedAt = submission;
+        expression.removeAttribute('title');
+        expression.replaceChildren();
+        setDisplayedFormula(undefined);
+        fitViewBounds();
+        setPending(false);
+        return;
+      }
+      try {
+        worker ??= startWorker();
+        calculating = true;
+        setPending(true);
+        worker.postMessage(input.value);
+      } catch (error) {
+        showError(error);
+      }
+    });
+  </script>
+</body>
+</html>
