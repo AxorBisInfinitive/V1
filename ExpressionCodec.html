@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <meta name="theme-color" content="#000000">
   <title>ExpressionCodec</title>
   <style>
@@ -16,7 +16,7 @@
       overscroll-behavior: none;
     }
 
-    body { margin: 0; }
+    body { margin: 0; -webkit-text-size-adjust: 100%; }
 
     .viewport {
       position: fixed;
@@ -32,8 +32,12 @@
       inset: 0 auto auto 0;
       inline-size: calc(var(--plane-width, 100%) * var(--scale));
       block-size: calc(var(--plane-height, 100%) * var(--scale));
+      pointer-events: none;
     }
 
+    .touch-surface { position: absolute; inset: 0; }
+    .touch-surface, .expression { touch-action: none; }
+    .entry, .expression { pointer-events: auto; }
     .viewport.can-pan { cursor: grab; }
     .viewport.is-panning, .viewport.is-panning * { cursor: grabbing; }
     .expression, .expression * { user-select: none; }
@@ -67,6 +71,7 @@
       font: inherit;
       text-align: left;
       user-select: text;
+      touch-action: manipulation;
     }
 
     .integer:hover { border-color: #555; }
@@ -140,9 +145,13 @@
       background: #000;
       color: #fff;
       cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
     }
 
-    .formula-action:not(:disabled):hover { background: #202020; }
+    .formula-action:not(:disabled):active { background: #202020; }
+    @media (hover: hover) {
+      .formula-action:not(:disabled):hover { background: #202020; }
+    }
     .formula-action:focus-visible { outline: 1px solid currentColor; }
     .formula-action:disabled { color: #666; cursor: default; }
     .formula-action.failed { color: #ff9292; }
@@ -154,6 +163,16 @@
       inset: 0 auto auto 0;
       opacity: 0;
       pointer-events: none;
+    }
+
+    @media (max-width: 600px), (pointer: coarse) {
+      :root { --top: 58px; --gutter: 16px; }
+      .formula-actions { inset-inline-end: 8px; }
+      .formula-action { inline-size: 44px; block-size: 44px; }
+    }
+
+    @media (max-width: 600px) {
+      .expression { font-size: calc(34px * var(--scale)); }
     }
 
     @media (max-resolution: 1.25dppx) {
@@ -172,10 +191,11 @@
     </filter>
   </svg>
   <div class="viewport" id="viewport">
+    <div class="touch-surface" aria-hidden="true"></div>
     <div class="plane" id="plane">
       <form class="entry" id="entry">
         <input class="integer" id="integer" type="text" aria-label="&#25972;&#25968;&#25110;&#34920;&#36798;&#24335;"
-               autocomplete="off" autocapitalize="off" spellcheck="false">
+               autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
         <span class="caret-mirror" id="caret-mirror" aria-hidden="true"></span>
         <span class="caret" id="caret" aria-hidden="true" hidden>_</span>
       </form>
@@ -1182,12 +1202,15 @@
     const view = { x: 0, y: 0, zoom: 0 };
     const panTarget = { x: 0, y: 0 };
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    const coarsePointer = matchMedia('(pointer: coarse)');
     const minZoom = Math.log(0.08), maxZoom = Math.log(5);
     let bounds, geometry;
     let targetZoom = 0, zoomAnchor;
     let returningHome = false;
     let viewFrame = 0, lastViewTime = 0;
     let drag;
+    const touches = new Map();
+    let pinch, lastTap;
 
     function clamp(value, min, max) {
       return Math.min(max, Math.max(min, value));
@@ -1286,32 +1309,125 @@
     fitViewBounds();
     new ResizeObserver(fitViewBounds).observe(viewport);
 
-    viewport.addEventListener('pointerdown', event => {
-      if (drag || event.pointerType !== 'mouse' || event.button !== 0 || event.target === input
-          || !viewport.classList.contains('can-pan')) return;
-      input.blur();
-      event.preventDefault();
+    function stopViewMotion() {
       returningHome = false;
       zoomAnchor = undefined;
       targetZoom = view.zoom;
       panTarget.x = view.x;
       panTarget.y = view.y;
+    }
+
+    function panBy(dx, dy) {
+      if (!bounds.panX && !bounds.panY) return;
+      if (bounds.panX) panTarget.x = clamp(panTarget.x + dx, bounds.minX, bounds.maxX);
+      if (bounds.panY) panTarget.y = clamp(panTarget.y + dy, bounds.minY, bounds.maxY);
+      queueView();
+    }
+
+    function resetView() {
+      zoomAnchor = undefined;
+      targetZoom = 0;
+      returningHome = true;
+      queueView();
+    }
+
+    function isBlank(x, y) {
+      const hit = document.elementFromPoint(x, y);
+      return hit && viewport.contains(hit) && !hit.closest('.entry')
+        && (!expression.hasChildNodes() || !expression.contains(hit));
+    }
+
+    function pinchFrame() {
+      const [a, b] = touches.values();
+      return {
+        x: (a.x + b.x) / 2,
+        y: (a.y + b.y) / 2,
+        span: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+      };
+    }
+
+    viewport.addEventListener('pointerdown', event => {
+      if (drag || event.target.closest('.entry')) return;
+      const { pointerId, clientX: x, clientY: y } = event;
+      if (event.pointerType === 'touch') {
+        if (touches.size === 2) return;
+        event.preventDefault();
+        input.blur();
+        touches.set(pointerId, { x, y, startX: x, startY: y, time: performance.now(), tap: isBlank(x, y) });
+        viewport.setPointerCapture(pointerId);
+        if (touches.size === 2) {
+          stopViewMotion();
+          lastTap = undefined;
+          const { x, y, span } = pinchFrame();
+          const scale = Math.exp(view.zoom);
+          pinch = { span, zoom: view.zoom, worldX: (x - view.x) / scale, worldY: (y - view.y) / scale };
+        }
+        return;
+      }
+      if (touches.size || event.pointerType !== 'mouse' || event.button !== 0
+          || !viewport.classList.contains('can-pan')) return;
+      input.blur();
+      event.preventDefault();
+      stopViewMotion();
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
       viewport.setPointerCapture(drag.id);
       viewport.classList.add('is-panning');
     });
 
     viewport.addEventListener('pointermove', event => {
+      const { clientX: x, clientY: y } = event;
+      const point = touches.get(event.pointerId);
+      if (point) {
+        const dx = x - point.x, dy = y - point.y;
+        point.x = x;
+        point.y = y;
+        if (pinch) {
+          const { x, y, span } = pinchFrame();
+          targetZoom = clamp(pinch.zoom + Math.log(span / pinch.span), minZoom, maxZoom);
+          zoomAnchor = { x, y, worldX: pinch.worldX, worldY: pinch.worldY };
+          queueView();
+        } else {
+          if (!point.panning && Math.hypot(x - point.startX, y - point.startY) > 8) {
+            point.panning = true;
+            point.tap = false;
+            stopViewMotion();
+          }
+          if (point.panning) panBy(dx, dy);
+        }
+        return;
+      }
       if (event.pointerId !== drag?.id) return;
-      if (bounds.panX) panTarget.x = clamp(panTarget.x + event.clientX - drag.x, bounds.minX, bounds.maxX);
-      if (bounds.panY) panTarget.y = clamp(panTarget.y + event.clientY - drag.y, bounds.minY, bounds.maxY);
-      drag.x = event.clientX;
-      drag.y = event.clientY;
-      queueView();
+      panBy(x - drag.x, y - drag.y);
+      drag.x = x;
+      drag.y = y;
     });
 
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
       viewport.addEventListener(type, event => {
+        const point = touches.get(event.pointerId);
+        if (point) {
+          touches.delete(event.pointerId);
+          if (pinch) {
+            pinch = undefined;
+            const [remaining] = touches.values();
+            remaining.startX = remaining.x;
+            remaining.startY = remaining.y;
+            remaining.panning = remaining.tap = false;
+            return;
+          }
+          const time = performance.now();
+          const { clientX: x, clientY: y } = event;
+          if (type !== 'pointerup' || !point.tap || time - point.time > 300
+              || Math.hypot(x - point.startX, y - point.startY) > 8 || !isBlank(x, y)) {
+            lastTap = undefined;
+          } else if (lastTap && time - lastTap.time <= 350 && Math.hypot(x - lastTap.x, y - lastTap.y) <= 28) {
+            lastTap = undefined;
+            resetView();
+          } else {
+            lastTap = { x, y, time };
+          }
+          return;
+        }
         if (event.pointerId !== drag?.id) return;
         drag = undefined;
         viewport.classList.remove('is-panning');
@@ -1319,19 +1435,14 @@
     }
 
     viewport.addEventListener('dblclick', event => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || event.sourceCapabilities?.firesTouchEvents) return;
       // Pointer capture can retarget the event to the viewport after a drag.
-      const hit = document.elementFromPoint(event.clientX, event.clientY);
-      if (!hit || hit.closest('.entry') || (expression.hasChildNodes() && expression.contains(hit))) return;
-      zoomAnchor = undefined;
-      targetZoom = 0;
-      returningHome = true;
-      queueView();
+      if (isBlank(event.clientX, event.clientY)) resetView();
     });
 
     window.addEventListener('wheel', event => {
       event.preventDefault();
-      if (drag || !event.deltaY) return;
+      if (drag || touches.size || !event.deltaY) return;
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? geometry.height : 1;
       const delta = clamp(event.deltaY * unit, -240, 240);
       const base = returningHome ? view.zoom : targetZoom;
@@ -1763,6 +1874,7 @@
     entry.addEventListener('submit', event => {
       event.preventDefault();
       if (composing) return;
+      if (coarsePointer.matches) input.blur();
       inputRevision++;
       submission++;
       if (calculating) {
