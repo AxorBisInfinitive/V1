@@ -235,7 +235,6 @@ public final class ExpressionCodec {
         final Map<String, BigInteger> literalMemo = new HashMap<>();
         final Map<SeqKey, BigInteger> seqMemo = new HashMap<>();
         List<String> roots;
-        String version;
         boolean textLiterals;
         int built;
 
@@ -259,7 +258,6 @@ public final class ExpressionCodec {
         }
 
         Codec(String source) {
-            boolean format = false;
             var aliases = new ArrayList<String[]>();
             var sugars = new ArrayList<String[]>();
             int line = 0;
@@ -268,16 +266,7 @@ public final class ExpressionCodec {
                 if (text.isBlank() || text.stripLeading().startsWith("#")) continue;
                 String[] f = text.split("\\t", -1);
                 try {
-                    if (!format) {
-                        require(text.equals("grammar\t2"), "Expected grammar version 2");
-                        format = true;
-                        continue;
-                    }
                     switch (f[0]) {
-                        case "numbering" -> {
-                            require(f.length == 2 && version == null && f[1].matches("[A-Za-z0-9._-]+"), "Invalid numbering ID");
-                            version = f[1];
-                        }
                         case "roots" -> {
                             require(f.length == 3 && roots == null && !f[1].equals(f[2]), "Invalid roots");
                             roots = List.of(f[1], f[2]);
@@ -311,7 +300,7 @@ public final class ExpressionCodec {
                     throw new IllegalArgumentException("Line " + line + ": " + e.getMessage(), e);
                 }
             }
-            require(version != null && roots != null && roots.stream().allMatch(sorts::containsKey), "Missing numbering ID or roots");
+            require(roots != null && roots.stream().allMatch(sorts::containsKey), "Missing or unknown roots");
             textLiterals = rules.values().stream().anyMatch(r -> r.kind.equals("text"));
             for (Rule r : List.copyOf(rules.values())) {
                 require(r.fields.stream().allMatch(f -> sorts.containsKey(f.sort())), "Unknown child sort for " + r.id);
@@ -863,8 +852,8 @@ public final class ExpressionCodec {
     private static String process(Codec c, String op, String input) {
         return switch (op) {
             case "--express" -> c.render(c.encode(integer(input), false));
-            case "--statement", "--equals" -> c.render(c.encode(integer(input), true));
-            case "--decode", "--rank" -> c.decode(c.parse(input)).toString();
+            case "--statement" -> c.render(c.encode(integer(input), true));
+            case "--decode" -> c.decode(c.parse(input)).toString();
             case "--inspect" -> {
                 Node tree = c.parse(input);
                 yield c.decode(tree) + "\t" + tree.rule().sort + "\t" + c.render(tree) + "\t" + tree.shape();
@@ -873,22 +862,14 @@ public final class ExpressionCodec {
         };
     }
 
-    public static void main(String[] args) throws IOException, InterruptedException {
+    public static void main(String[] args) {
         System.setOut(new PrintStream(System.out, true, StandardCharsets.UTF_8));
         if (args.length == 0 || args[0].equals("--help")) {
             System.out.println("java ExpressionCodec.java --express <integer> | --statement <integer> | --decode <LaTeX>");
-            System.out.println("java ExpressionCodec.java --v1 <legacy command>");
             return;
         }
         try {
-            if (args[0].equals("--v1")) {
-                require(args.length > 1, "Expected a v1 command");
-                var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                        "legacy/ExpressionCodecV1.java"));
-                command.addAll(Arrays.asList(args).subList(1, args.length));
-                System.exit(new ProcessBuilder(command).inheritIO().start().waitFor());
-            }
-            Path path = Path.of(System.getProperty("expressioncodec.grammar", "ExpressionCodec.grammar.txt"));
+            Path path = Path.of("ExpressionCodec.grammar.txt");
             Codec c = new Codec(Files.readString(path, StandardCharsets.UTF_8));
             var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
             if (args[0].equals("--batch")) {

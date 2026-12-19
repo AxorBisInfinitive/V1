@@ -1,4 +1,4 @@
-(function (root) {
+(function () {
   'use strict';
 
   function createCodec(source) {
@@ -82,7 +82,7 @@
     const parts = s => s.split(/(@[a-z][a-z0-9]*)/g).flatMap((s, i) => i % 2 ? [s] : tokens(s));
     const rules = new Map(), sorts = new Map(), aliases = [], sugars = [], implicit = new Set();
     const nameAliases = new Map(), nameTex = new Map(), views = new Map();
-    let format, version, roots;
+    let roots;
     const add = (id, sort, weight, mode, children, pattern, emit) => {
       const [kind, binding = '0', associativity = 'left'] = mode.split(':');
       const prec = Number(binding);
@@ -104,13 +104,7 @@
       if (!line.trim() || line.trimStart().startsWith('#')) continue;
       const f = line.split('\t');
       try {
-        if (!format) {
-          check(f[0] === 'grammar' && f[1] === '2' && f.length === 2, 'Expected grammar version 2');
-          format = 2;
-        } else if (f[0] === 'numbering') {
-          check(f.length === 2 && !version && /^[A-Za-z0-9._-]+$/.test(f[1]), 'Invalid numbering ID');
-          version = f[1];
-        } else if (f[0] === 'roots') {
+        if (f[0] === 'roots') {
           check(f.length === 3 && !roots && f[1] !== f[2], 'Invalid roots');
           roots = f.slice(1);
         } else if (f[0] === 'rule') {
@@ -138,7 +132,7 @@
         } else fail(`Unknown directive ${f[0]}`);
       } catch (e) { fail(`Line ${i + 1}: ${e.message}`); }
     }
-    check(version && roots?.every(s => sorts.has(s)), 'Missing numbering ID or roots');
+    check(roots?.every(s => sorts.has(s)), 'Missing or unknown roots');
     const textLiterals = [...rules.values()].some(r => r.kind === 'text');
     const register = (r, spelling) => {
       const p = parts(spelling);
@@ -595,32 +589,31 @@
     }
     const shape = t => [t.r.id, ...(t.value || t.r.kind === 'text' ? [t.value] : []),
       ...(t.rows ? [t.rows, t.cols] : []), ...t.children.map(shape)];
-    return { version, encode, decode, parse, render, shape, statement: t => t.r.sort === roots[1] };
+    return { encode, decode, parse, render, shape, statement: t => t.r.sort === roots[1] };
   }
 
-  function worker(factory) {
+  function startWorker() {
     let codec;
-    self.onmessage = ({ data: { text, equation, grammar } }) => {
+    self.onmessage = ({ data: { text, statement, grammar } }) => {
       const integer = /^([+-]?)([0-9]+|0x[0-9a-f]+)$/i.exec(text.trim().replace(/^−/, '-'));
       try {
         if (!codec) {
-          try { codec = factory(grammar); }
+          try { codec = createCodec(grammar); }
           catch (e) { self.postMessage({ grammarError: e.message }); return; }
         }
         if (integer) {
           if (integer[2].length > 1024) throw new Error('Integer input limit exceeded');
           const n = BigInt(integer[2]) * (integer[1] === '-' ? -1n : 1n);
-          const tree = codec.encode(n, equation), latex = codec.render(tree);
+          const tree = codec.encode(n, statement), latex = codec.render(tree);
           const display = latex.includes('\\text{') ? codec.render(tree, true) : latex;
-          self.postMessage({ latex, display, numbering: codec.version, statement: equation });
+          self.postMessage({ latex, display });
         } else {
           const tree = codec.parse(text);
-          self.postMessage({ integer: codec.decode(tree).toString(), numbering: codec.version, statement: codec.statement(tree) });
+          self.postMessage({ integer: codec.decode(tree).toString() });
         }
       } catch (e) { self.postMessage({ error: e.message, decoding: !integer }); }
     };
   }
-  const api = { createCodec, workerSource: () => `(${worker})(${createCodec});` };
-  if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.ExpressionCodecV2 = api;
-})(globalThis);
+  if (typeof module === 'object' && module.exports) module.exports = { createCodec };
+  else startWorker();
+})();
