@@ -1187,9 +1187,10 @@
       }
       return index;
     }
-    function encode(n, statement = false) {
-      const s = roots[statement ? 1 : 0];
-      let index = unsigned(n);
+    function encode(n) {
+      // n = 2 * local + root, including for negative integers.
+      const root = n & 1n, s = roots[Number(root)];
+      let index = unsigned((n - root) / 2n);
       if (textIndex?.rule.sort === s) {
         const group = index / textIndex.period;
         if (index % textIndex.period === textIndex.period - 1n) return rootTextAt(group);
@@ -1198,16 +1199,19 @@
       return indexes.get(s).select(index);
     }
     function decode(t) {
+      const root = roots.indexOf(t.r.sort);
+      check(root >= 0 && rootSyntax(t.r), 'Expected an expression or statement');
+      let index;
       if (t.r === textIndex?.rule) {
         check(t.children.length === 1 && t.children[0].r === textIndex.leaf, 'Invalid text root');
-        return signed(rootTextRank(t.children[0].value) * textIndex.period + textIndex.period - 1n);
+        index = rootTextRank(t.children[0].value) * textIndex.period + textIndex.period - 1n;
+      } else {
+        requireCanonical(t);
+        inferTree(t);
+        index = indexes.get(t.r.sort).indexOf(t);
+        if (textIndex?.rule.sort === t.r.sort) index += index / (textIndex.period - 1n);
       }
-      check(roots.includes(t.r.sort) && rootSyntax(t.r), 'Expected an expression or statement');
-      requireCanonical(t);
-      inferTree(t);
-      let index = indexes.get(t.r.sort).indexOf(t);
-      if (textIndex?.rule.sort === t.r.sort) index += index / (textIndex.period - 1n);
-      return signed(index);
+      return 2n * signed(index) + BigInt(root);
     }
 
     const mismatch = Symbol();
@@ -1801,18 +1805,18 @@
 
   function startWorker() {
     let codec;
-    self.onmessage = ({ data: { text, statement, grammar } }) => {
+    self.onmessage = ({ data: { text, grammar } }) => {
       let integer;
       try {
         if (text.length > defaultLimits.inputChars) throw new ResourceLimit('input characters');
-        integer = /^([+-]?)([0-9]+|0x[0-9a-f]+)$/i.exec(text.trim().replace(/^−/, '-'));
+        const decimal = text.trim().replace(/^−/, '-');
+        integer = /^[+-]?[0-9]+$/.test(decimal);
         if (!codec) {
           try { codec = createCodec(grammar); }
           catch (e) { self.postMessage({ grammarError: e.message }); return; }
         }
         if (integer) {
-          const n = BigInt(integer[2]) * (integer[1] === '-' ? -1n : 1n);
-          const tree = codec.encode(n, statement), latex = codec.render(tree);
+          const tree = codec.encode(BigInt(decimal)), latex = codec.render(tree);
           const display = codec.render(tree, true);
           self.postMessage({ latex, display });
         } else {

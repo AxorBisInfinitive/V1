@@ -133,16 +133,13 @@
     .expression svg { shape-rendering: geometricPrecision; }
     .svg-defs { position: absolute; }
 
-    .formula-actions, .codec-modes {
+    .formula-actions {
       position: fixed;
       inset-block-start: 4px;
+      inset-inline-end: 16px;
       display: flex;
       gap: 4px;
     }
-
-    .formula-actions { inset-inline-end: 16px; }
-    .codec-modes { inset-inline-start: 16px; }
-    .mode-toggle { font: 600 14px/1 ui-monospace, Consolas, monospace; }
 
     .formula-action {
       display: grid;
@@ -165,8 +162,6 @@
     .formula-action:focus-visible { outline: 1px solid currentColor; }
     .formula-action:disabled { color: #666; cursor: default; }
     .formula-action.failed { color: #ff9292; }
-    .mode-toggle[aria-pressed="false"] { color: #999; }
-    .mode-toggle[aria-pressed="true"] { box-shadow: inset 0 -2px 0 currentColor; }
     .copy-check, .copied .copy-icon { display: none; }
     .copied .copy-check { display: inline; }
 
@@ -180,7 +175,6 @@
     @media (max-width: 600px), (pointer: coarse) {
       :root { --top: 58px; --gutter: 16px; }
       .formula-actions { inset-inline-end: 8px; }
-      .codec-modes { inset-inline-start: 8px; }
       .formula-action { inline-size: 44px; block-size: 44px; }
     }
 
@@ -214,14 +208,6 @@
       </form>
       <main class="expression" id="expression" aria-live="polite"></main>
     </div>
-  </div>
-  <div class="codec-modes">
-    <button class="formula-action mode-toggle" id="hex-output" type="button" aria-pressed="false"
-            aria-label="&#35299;&#30721;&#32467;&#26524;&#20351;&#29992;&#21313;&#20845;&#36827;&#21046;"
-            title="&#35299;&#30721;&#32467;&#26524;&#20351;&#29992;&#21313;&#20845;&#36827;&#21046;">0x</button>
-    <button class="formula-action mode-toggle" id="statement-output" type="button" aria-pressed="false"
-            aria-label="&#25972;&#25968;&#32534;&#30721;&#20026;&#38472;&#36848;"
-            title="&#25972;&#25968;&#32534;&#30721;&#20026;&#38472;&#36848;">&#8866;</button>
   </div>
   <div class="formula-actions">
     <button class="formula-action" id="copy-latex" type="button" disabled
@@ -283,8 +269,6 @@
     const caretText = caretMirror.appendChild(document.createTextNode(''));
     const caretRange = document.createRange();
     const expression = document.querySelector('#expression');
-    const hexToggle = document.querySelector('#hex-output');
-    const statementToggle = document.querySelector('#statement-output');
     const copyLatex = document.querySelector('#copy-latex');
     const download = document.querySelector('#download');
     const copyTitle = copyLatex.title;
@@ -296,7 +280,6 @@
     let worker;
     let calculating = false, submission = 0, clearedAt = 0;
     let displayedFormula, exporting = false, copyFeedback;
-    let hexOutput = false, statementOutput = false;
     const view = { x: 0, y: 0, zoom: 0 };
     const panTarget = { x: 0, y: 0 };
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -655,7 +638,7 @@
 
     function resetCopyFeedback() {
       clearTimeout(copyFeedback);
-      const label = displayedFormula?.integer !== undefined ? '\u590d\u5236\u6570\u5b57' : copyTitle;
+      const label = displayedFormula?.isInteger ? '\u590d\u5236\u6570\u5b57' : copyTitle;
       copyLatex.title = label;
       copyLatex.setAttribute('aria-label', label);
       copyLatex.classList.remove('copied', 'failed');
@@ -907,39 +890,24 @@
       return svg;
     }
 
-    function displayResult(content, latex, integer) {
+    function displayResult(content, latex, isInteger = false) {
       expression.removeAttribute('title');
       expression.replaceChildren(content);
       const svg = expression.querySelector('svg');
-      setDisplayedFormula({ svg, latex, integer });
+      setDisplayedFormula({ svg, latex, isInteger });
       fitViewBounds();
     }
 
     function renderInteger(integer) {
-      const negative = integer.startsWith('-');
-      const magnitude = negative ? integer.slice(1) : integer;
-      const text = hexOutput ? `${negative ? '-' : ''}0x${BigInt(magnitude).toString(16)}` : integer;
       let content;
       try {
-        content = integerSvg(text);
+        content = integerSvg(integer);
       } catch (error) {
         console.warn(error);
-        content = text;
+        content = integer;
       }
-      displayResult(content, text, integer);
+      displayResult(content, integer, true);
     }
-
-    hexToggle.addEventListener('click', () => {
-      hexOutput = !hexOutput;
-      hexToggle.setAttribute('aria-pressed', String(hexOutput));
-      if (displayedFormula?.integer !== undefined)
-        renderInteger(displayedFormula.integer);
-    });
-
-    statementToggle.addEventListener('click', () => {
-      statementOutput = !statementOutput;
-      statementToggle.setAttribute('aria-pressed', String(statementOutput));
-    });
 
     async function renderFormula({ latex, display }, revision) {
       let content;
@@ -1038,7 +1006,7 @@
       if (composing) return;
       if (coarsePointer.matches) input.blur();
       syncInput();
-      const revision = ++submission, text = input.value, statement = statementOutput;
+      const revision = ++submission, text = input.value;
       if (calculating) stopWorker();
       if (!text.trim()) {
         clearResult();
@@ -1059,7 +1027,7 @@
       try {
         worker ??= startWorker();
         calculating = true;
-        worker.postMessage({ text, statement, grammar });
+        worker.postMessage({ text, grammar });
       } catch (error) {
         showError(error);
       }
