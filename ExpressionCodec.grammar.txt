@@ -9,12 +9,13 @@ index-text	text	1025
 # type-sort	sort	type
 # typing	rule	output type	child types in slot order
 # type-axes	constructor	1|2|element
+# type-callable	constructor for a unary function, in domain/codomain order
 # infer-axis	rule	identifier source slot	1-based unknown output axis
 # type-shape	rule	result axes or grid:join	slot axes separated by ;	optional compatibility constraints
 # Axes: - has no dimensions, ? is unknown, a repeated name must match exactly.
 # Output sum(a,b) adds known axis sizes (or yields unknown).
 # type-binding	rule	variable-slot	domain-slot|-	body-slot	element|fixed:TYPE
-# Multiple bindings in one rule declare distinct names in the same body.
+# A variable slot holds a name or a list of names. All names in a rule must differ.
 # type-reference	rule	identifier-slot
 # Inference analysis: domain order defines the deterministic witness preference.
 # infer-name	reference rule	type domain
@@ -22,11 +23,14 @@ index-text	text	1025
 # infer-declaration	rule	function name slot	input set slot	output set slot
 # scope groups a value below min; a trailing scoped slot gives its rule the
 # specified visual binding, or min - 1. A separator only fences exposed tokens.
+# An alias ending in adjacent fields with a scoped body reads that body at min
+# binding and requires explicit operators at the surface of the preceding field.
 
 # Initial type categories used by the typed enumerator.
 type-sort	Expr	Real
 type-sort	Stmt	Bool
 type-sort	Name	Identifier
+type-sort	Names	Identifiers
 type-sort	Differential	Real
 type-sort	Text	Text
 type-sort	Args	ScalarArgs
@@ -54,6 +58,8 @@ type-domain	Equality	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text,Set<Nat>,Set<Int
 type-domain	Value	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text,Set<Nat>,Set<Int>,Set<Rat>,Set<Real>,Set<ExtReal>,Set<Complex>,Set<Bool>,Set<Text>,Vector<Nat>,Vector<Int>,Vector<Rat>,Vector<Real>,Vector<ExtReal>,Vector<Complex>,Matrix<Nat>,Matrix<Int>,Matrix<Rat>,Matrix<Real>,Matrix<ExtReal>,Matrix<Complex>,Distribution<Nat>,Distribution<Int>,Distribution<Rat>,Distribution<Real>,Distribution<ExtReal>,Distribution<Complex>,Distribution<Bool>
 type-domain	Indexable	Vector<Nat>,Vector<Int>,Vector<Rat>,Vector<Real>,Vector<ExtReal>,Vector<Complex>,Matrix<Nat>,Matrix<Int>,Matrix<Rat>,Matrix<Real>,Matrix<ExtReal>,Matrix<Complex>
 type-domain	FreeValue	Real,Int,Nat,Rat,Complex,ExtReal,Bool,Text,Set<Real>,Set<Int>,Set<Nat>,Set<Rat>,Set<Complex>,Set<ExtReal>,Set<Bool>,Set<Text>
+type-domain	FunctionEndpoint	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text
+type-callable	Function
 type-axes	Grid	2
 type-axes	Matrix	2
 type-axes	Vector	1
@@ -319,14 +325,23 @@ rule	intersection	Expr	1	led:14	a:Expr,b:Expr	@a\cap @b
 rule	setminus	Expr	1	led:14	a:Expr,b:Expr	@a\setminus @b
 rule	cartesian	Expr	1	led:14	a:Expr,b:Expr	@a\mathbin{\times}_{\mathrm{set}}@b
 rule	naturals	Expr	1	atom	-	\mathbb{N}
+alias	naturals	\mathbb N
 rule	integers	Expr	1	atom	-	\mathbb{Z}
+alias	integers	\mathbb Z
 rule	rationals	Expr	1	atom	-	\mathbb{Q}
+alias	rationals	\mathbb Q
 rule	real_plane	Expr	2	atom	-	\mathbb{R}^{2}
 alias	real_plane	\mathbb{R}^2
+alias	real_plane	\mathbb R^{2}
+alias	real_plane	\mathbb R^2
 rule	real_space	Expr	2	atom	-	\mathbb{R}^{3}
 alias	real_space	\mathbb{R}^3
+alias	real_space	\mathbb R^{3}
+alias	real_space	\mathbb R^3
 rule	reals	Expr	1	atom	-	\mathbb{R}
+alias	reals	\mathbb R
 rule	complex	Expr	1	atom	-	\mathbb{C}
+alias	complex	\mathbb C
 
 # Probability, statistics, combinatorics and common transforms
 rule	event_statement	Event	1	lift	value:Stmt	-
@@ -384,22 +399,50 @@ rule	and	Stmt	1	led:6	a:Stmt,b:Stmt	@a\land @b
 rule	or	Stmt	1	led:5	a:Stmt,b:Stmt	@a\lor @b
 rule	implies	Stmt	1	led:4:right	a:Stmt,b:Stmt	@a\implies @b
 alias	implies	@a\Rightarrow @b
+alias	implies	@a\to @b
+alias	implies	@a\rightarrow @b
+alias	implies	@a\longrightarrow @b
+alias	implies	@a\Longrightarrow @b
 rule	iff	Stmt	1	led:3	a:Stmt,b:Stmt	@a\iff @b
 alias	iff	@a\Leftrightarrow @b
+alias	iff	@a\leftrightarrow @b
+alias	iff	@a\longleftrightarrow @b
+alias	iff	@a\Longleftrightarrow @b
+alias	and	@a\wedge @b
+alias	or	@a\vee @b
 rule	not	Stmt	2	atom:8	value:Stmt	\neg {@value}
 alias	not	\neg @value
+rule	binding_names	Names	1	list	item:Name	,
+rule	forall_many	Stmt	2	atom	var:Name,more:Names,body:Stmt	\forall @var,@more\colon {@body}
+alias	forall_many	\forall @var,@more:@body
+alias	forall_many	\forall @var,@more @body
+rule	exists_many	Stmt	2	atom	var:Name,more:Names,body:Stmt	\exists @var,@more\colon {@body}
+alias	exists_many	\exists @var,@more:@body
+alias	exists_many	\exists @var,@more @body
+rule	forall_many_in	Stmt	2	atom	var:Name,more:Names,domain:Expr,body:Stmt	\forall @var,@more\in @domain\colon {@body}
+alias	forall_many_in	\forall @var,@more\in @domain:@body
+alias	forall_many_in	\forall @var,@more\in @domain,@body
+alias	forall_many_in	\forall @var,@more\in @domain @body
+rule	exists_many_in	Stmt	2	atom	var:Name,more:Names,domain:Expr,body:Stmt	\exists @var,@more\in @domain\colon {@body}
+alias	exists_many_in	\exists @var,@more\in @domain:@body
+alias	exists_many_in	\exists @var,@more\in @domain,@body
+alias	exists_many_in	\exists @var,@more\in @domain @body
 rule	forall	Stmt	2	atom	var:Name,body:Stmt	\forall @var\colon {@body}
 alias	forall	\forall @var:@body
 alias	forall	\forall @var,@body
+alias	forall	\forall @var @body
 rule	exists	Stmt	2	atom	var:Name,body:Stmt	\exists @var\colon {@body}
 alias	exists	\exists @var:@body
 alias	exists	\exists @var,@body
+alias	exists	\exists @var @body
 rule	forall_in	Stmt	2	atom	var:Name,domain:Expr,body:Stmt	\forall @var\in @domain\colon {@body}
 alias	forall_in	\forall @var\in @domain:@body
 alias	forall_in	\forall @var\in @domain,@body
+alias	forall_in	\forall @var\in @domain @body
 rule	exists_in	Stmt	2	atom	var:Name,domain:Expr,body:Stmt	\exists @var\in @domain\colon {@body}
 alias	exists_in	\exists @var\in @domain:@body
 alias	exists_in	\exists @var\in @domain,@body
+alias	exists_in	\exists @var\in @domain @body
 rule	system_items	Statements	1	list	item:Stmt	\\
 rule	system	Stmt	2	atom	rows:Statements	\left\{\begin{aligned}@rows\end{aligned}\right.
 alias	system	\begin{cases}@rows\end{cases}
@@ -460,6 +503,8 @@ type-shape	mul	n	-;n
 typing	div	divide($a,$b)	$a,$b	Numeric($a),Numeric($b)
 typing	slash	divide($a,$b)	$a,$b	Numeric($a),Numeric($b)
 typing	pow	power($a,$b)	$a,$b	Numeric($a),Numeric($b)
+# The base is the codomain; the exponent is the domain (all total functions).
+typing	pow	Set<Function<$a,$b>>	Set<$b>,Set<$a>	FunctionEndpoint($a),FunctionEndpoint($b)
 typing	pos	$a	$a	Numeric($a)
 typing	neg	negate($a)	$a	Numeric($a)
 typing	double_factorial	Int	$a	Integral($a)
@@ -568,6 +613,8 @@ typing	cartesian	Set<Tuple<Tuple<$a,$b>,$c>>	Set<Tuple<$a,$b>>,Set<$c>	Ordered($
 typing	cartesian	Set<Tuple<$a,Tuple<$b,$c>>>	Set<$a>,Set<Tuple<$b,$c>>	Ordered($a),Ordered($b),Ordered($c)
 typing	member	Bool	$a,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
 typing	not_member	Bool	$a,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
+typing	member	Bool	Function<$a,$b>,Set<Function<$a,$b>>	FunctionEndpoint($a),FunctionEndpoint($b)
+typing	not_member	Bool	Function<$a,$b>,Set<Function<$a,$b>>	FunctionEndpoint($a),FunctionEndpoint($b)
 typing	subset	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
 typing	subseteq	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
 typing	supset	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($b,$a)
@@ -581,6 +628,7 @@ typing	equation	Bool	Text,Text
 typing	equation	Bool	Matrix<$a>,Matrix<$b>	Numeric($a),Numeric($b)
 typing	equation	Bool	Vector<$a>,Vector<$b>	Numeric($a),Numeric($b)
 typing	equation	Bool	Tensor<$a>,Tensor<$b>	Numeric($a),Numeric($b)
+typing	equation	Bool	Function<$a,$b>,Function<$a,$b>	FunctionEndpoint($a),FunctionEndpoint($b)
 typing	neq	Bool	$a,$b	Numeric($a),Numeric($b),comparable($a,$b)
 typing	neq	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),comparable($a,$b)
 typing	neq	Bool	Bool,Bool
@@ -588,6 +636,7 @@ typing	neq	Bool	Text,Text
 typing	neq	Bool	Matrix<$a>,Matrix<$b>	Numeric($a),Numeric($b)
 typing	neq	Bool	Vector<$a>,Vector<$b>	Numeric($a),Numeric($b)
 typing	neq	Bool	Tensor<$a>,Tensor<$b>	Numeric($a),Numeric($b)
+typing	neq	Bool	Function<$a,$b>,Function<$a,$b>	FunctionEndpoint($a),FunctionEndpoint($b)
 type-shape	equation	-	m,n;m,n
 type-shape	equation	-	m;n	compatible(m,n)
 type-shape	neq	-	m,n;m,n
@@ -603,8 +652,26 @@ type-binding	forall	var	-	body	fixed:Real
 type-binding	exists	var	-	body	fixed:Real
 typing	forall_in	Bool	Identifier,Set<$a>,Bool	SetElement($a)
 typing	exists_in	Bool	Identifier,Set<$a>,Bool	SetElement($a)
+typing	forall_in	Bool	Identifier,Set<Function<$a,$b>>,Bool	FunctionEndpoint($a),FunctionEndpoint($b)
+typing	exists_in	Bool	Identifier,Set<Function<$a,$b>>,Bool	FunctionEndpoint($a),FunctionEndpoint($b)
 type-binding	forall_in	var	domain	body	element
 type-binding	exists_in	var	domain	body	element
+typing	binding_names	Identifiers	Identifier
+typing	binding_names.more	Identifiers	Identifier,Identifiers
+typing	forall_many	Bool	Identifier,Identifiers,Bool
+typing	exists_many	Bool	Identifier,Identifiers,Bool
+type-binding	forall_many	var	-	body	fixed:Real
+type-binding	forall_many	more	-	body	fixed:Real
+type-binding	exists_many	var	-	body	fixed:Real
+type-binding	exists_many	more	-	body	fixed:Real
+typing	forall_many_in	Bool	Identifier,Identifiers,Set<$a>,Bool	SetElement($a)
+typing	exists_many_in	Bool	Identifier,Identifiers,Set<$a>,Bool	SetElement($a)
+typing	forall_many_in	Bool	Identifier,Identifiers,Set<Function<$a,$b>>,Bool	FunctionEndpoint($a),FunctionEndpoint($b)
+typing	exists_many_in	Bool	Identifier,Identifiers,Set<Function<$a,$b>>,Bool	FunctionEndpoint($a),FunctionEndpoint($b)
+type-binding	forall_many_in	var	domain	body	element
+type-binding	forall_many_in	more	domain	body	element
+type-binding	exists_many_in	var	domain	body	element
+type-binding	exists_many_in	more	domain	body	element
 
 typing	limit	$a	Identifier,$b,$a	Ordered($b),Numeric($a)
 typing	limitleft	$a	Identifier,$b,$a	Ordered($b),Numeric($a)
@@ -780,6 +847,10 @@ fence	forall	body	scope:8:0
 fence	exists	body	scope:8:0
 fence	forall_in	body	scope:8:0
 fence	exists_in	body	scope:8:0
+fence	forall_many	body	scope:8:0
+fence	exists_many	body	scope:8:0
+fence	forall_many_in	body	scope:8:0
+fence	exists_many_in	body	scope:8:0
 
 name	alpha	\alpha
 name	beta	\beta

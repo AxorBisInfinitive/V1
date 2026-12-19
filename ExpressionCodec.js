@@ -189,7 +189,7 @@
     }
     const parts = s => s.split(/(@[a-z][a-z0-9]*)/g).flatMap((s, i) => i % 2 ? [s] : tokens(s));
     const rules = new Map(), sorts = new Map(), aliases = [], sugars = [], fences = [], typeBindings = [], implicit = new Set();
-    const sortTypes = new Map(), typeDomains = new Map(), typeParents = new Map();
+    const sortTypes = new Map(), typeDomains = new Map(), typeParents = new Map(), callableConstructors = new Set();
     const typingSpecs = [], typeReferences = [], axisTypes = new Map(), shapeSpecs = [], inferenceSpecs = [], axisSpecs = [];
     const nameAliases = new Map(), nameTex = new Map(), views = new Map();
     let roots, textIndexSpec;
@@ -240,7 +240,7 @@
       const childOpen = child.indexOf('<'), parentOpen = parent.indexOf('<');
       if (childOpen > 0 && parentOpen > 0) {
         const childName = child.slice(0, childOpen), parentName = parent.slice(0, parentOpen);
-        if (childName !== parentName) return false;
+        if (childName !== parentName || callableConstructors.has(childName)) return false;
         const ca = typeArgs(child, '<', '>'), pa = typeArgs(parent, '<', '>');
         return ca.length === pa.length && ca.every((type, i) => isSubtype(type, pa[i]));
       }
@@ -271,6 +271,7 @@
       if (isSubtype(b, a)) return a;
       const ao = a.indexOf('<'), bo = b.indexOf('<');
       if (ao > 0 && bo > 0 && a.slice(0, ao) === b.slice(0, bo)) {
+        check(!callableConstructors.has(a.slice(0, ao)), `No common type for ${a} and ${b}`);
         const aa = typeArgs(a, '<', '>'), ba = typeArgs(b, '<', '>');
         check(aa.length === ba.length, `No common type for ${a} and ${b}`);
         return `${a.slice(0, ao)}<${aa.map((type, i) => joinTypes(type, ba[i])).join(',')}>`;
@@ -431,6 +432,10 @@
           const domain = splitTypeList(f[2]);
           check(domain.length > 0 && new Set(domain).size === domain.length, 'Invalid type domain members');
           typeDomains.set(f[1], domain);
+        } else if (f[0] === 'type-callable') {
+          check(f.length === 2 && /^[A-Z][A-Za-z0-9]*$/.test(f[1]) && !callableConstructors.has(f[1]),
+            'Invalid callable type constructor');
+          callableConstructors.add(f[1]);
         } else if (f[0] === 'typing') {
           check(f.length >= 4 && f.length <= 6, 'Invalid typing columns');
           typingSpecs.push(f.slice(1));
@@ -539,6 +544,11 @@
       for (const type of typing.inputs) typeSet.add(type);
       check(typing.inputs.length === r.fields.length, `Incomplete typing for ${r.id}`);
     }
+    const elements = new Map();
+    for (const type of typeSet) if (type.startsWith('Set<')) {
+      const parts = typeArgs(type, '<', '>');
+      if (parts.length === 1) elements.set(type, parts[0]);
+    }
     for (const r of rules.values()) {
       const seen = new Map();
       for (const { inputs, condition } of r.typings) {
@@ -566,19 +576,21 @@
       const domainIndex = domain === '-' ? -1 : r?.fields.findIndex(([name]) => name === domain) ?? -1;
       const bodyIndex = r?.fields.findIndex(([name]) => name === body) ?? -1;
       const fixed = /^fixed:([A-Z][A-Za-z0-9]*)$/.exec(sourceType);
-      const nameRule = nameRuleFor(r?.fields[variableIndex]?.[1]);
+      const variableSort = r?.fields[variableIndex]?.[1], list = lists.get(variableSort);
+      const nameRule = nameRuleFor(list ? list.one.fields[0][1] : variableSort);
+      const nameTypes = list && new Set(list.one.typings.map(t => t.output));
       const binding = r?.typeBinding;
       check(r && r.kind === 'atom' && nameRule &&
         (!binding || binding.bodyIndex === bodyIndex && !binding.variables.some(v => v.index === variableIndex)) &&
-        r.typings.every(typing => typing.inputs[variableIndex] === nameRule.typings[0].output) &&
+        r.typings.every(({ inputs }) => list ? nameTypes.has(inputs[variableIndex]) : inputs[variableIndex] === nameRule.typings[0].output) &&
         bodyIndex >= 0 && bodyIndex !== variableIndex &&
         (sourceType === 'element' ? domainIndex >= 0 && domainIndex !== variableIndex && domainIndex !== bodyIndex :
           fixed && typeSet.has(fixed[1]) && domain === '-'), `Invalid type binding for ${id}`);
-      if (sourceType === 'element')
-        check(r.typings.every(({ inputs }) => inputs[domainIndex].startsWith('Set<') &&
-          typeArgs(inputs[domainIndex], '<', '>').length === 1), `Binding domain must be a typed set for ${id}`);
+      const sets = !fixed && [...new Set(r.typings.map(t => t.inputs[domainIndex]))];
+      if (sets) check(sets.every(type => elements.has(type)), `Binding domain must be a typed set for ${id}`);
       (r.typeBinding ??= { bodyIndex, variables: [] }).variables.push({
-        index: variableIndex, domainIndex, fixedType: fixed?.[1] ?? null,
+        index: variableIndex, domainIndex, fixedType: fixed?.[1] ?? null, list: Boolean(list),
+        elements: sets && sets.map(type => [type, elements.get(type)]),
       });
     }
     for (const r of rules.values()) if (r.typeBinding) {
@@ -586,7 +598,7 @@
       const slots = new Set(variables.map(v => v.index));
       check(variables.every(v => !slots.has(v.domainIndex)), `Invalid type binding domain for ${r.id}`);
       for (const typing of r.typings)
-        typing.boundTypes = variables.map(v => v.fixedType ?? typeArgs(typing.inputs[v.domainIndex], '<', '>')[0]);
+        typing.boundTypes = variables.map(v => v.fixedType ?? elements.get(typing.inputs[v.domainIndex]));
     }
     const axisCache = new Map();
     function axesOf(type) {
@@ -597,6 +609,14 @@
         axis === 'element' ? axesOf(typeArgs(type, '<', '>')[0]) : Number(axis ?? 0);
       axisCache.set(type, count);
       return count;
+    }
+    const callableTypes = new Map();
+    for (const type of new Set([...typeSet, ...elements.values()])) {
+      const open = type.indexOf('<');
+      if (!callableConstructors.has(open < 0 ? type : type.slice(0, open))) continue;
+      const signature = typeArgs(type, '<', '>');
+      check(signature.length === 2 && signature.every(t => !axesOf(t)), `Invalid callable type ${type}`);
+      callableTypes.set(type, signature);
     }
     const axisVariable = /^[a-z][a-z0-9]*$/;
     const axisLiteral = /^(?:\?|[1-9][0-9]{0,5})$/;
@@ -871,9 +891,6 @@
         }
         relations.push({ label, ids, tuples });
       };
-      const elements = [...typeSet].filter(type => type.startsWith('Set<') && typeArgs(type, '<', '>').length === 1)
-        .map(type => [type, typeArgs(type, '<', '>')[0]]);
-      const fromSet = (label, set, item) => relation(label, [set, item], elements);
       function freeName(name, domain) {
         requireType(!calls.has(name), `: ${name} is both a value and a function`);
         if (!names.has(name)) names.set(name, variable(domain));
@@ -921,13 +938,14 @@
       }
       function application(t, scope) {
         const meta = t.r.inference, name = t.children[meta.name].value;
-        requireType(!scope.has(name), `: bound value ${name} is not callable`);
+        const bound = scope.get(name);
         if (meta.kind === 'infer-declaration') {
+          requireType(bound === undefined, `: ${name} is already bound`);
           const children = t.children.map(child => visit(child, scope));
           const arg = children[meta.argument], out = children[meta.result];
-          const fn = call(name, 1, [...new Set(elements.map(([, type]) => type))]);
-          fromSet(`input declaration of ${name}`, arg.id, fn.params[0]);
-          fromSet(`output declaration of ${name}`, out.id, fn.result);
+          const fn = call(name, 1, [...new Set(elements.values())]);
+          relation(`input declaration of ${name}`, [arg.id, fn.params[0]], elements);
+          relation(`output declaration of ${name}`, [out.id, fn.result], elements);
           return applySignatures(t, children);
         }
         const args = [], lists = [];
@@ -935,6 +953,25 @@
           spend();
           args.push(visit(list.children[0], scope));
           lists.push(list);
+        }
+        if (bound !== undefined) {
+          const candidates = [...initial[bound]].filter(type => callableTypes.has(type));
+          requireType(candidates.length, `: bound value ${name} is not callable`);
+          requireType(args.length === 1, `: incompatible arity for bound ${name}`);
+          const arg = args[0].id, rows = [];
+          for (const type of candidates) {
+            const [parameter, result] = callableTypes.get(type);
+            const output = meta.transforms ? meta.transforms.find(([from]) => from === result)?.[1] : result;
+            if (!output) continue;
+            for (const actual of initial[arg]) {
+              spend();
+              if (isSubtype(actual, parameter)) rows.push([type, actual, output]);
+            }
+          }
+          requireType(rows.length, ` in application of bound ${name}`);
+          const id = variable(rows.map(row => row[2]));
+          relation(`application of bound ${name}`, [bound, arg, id], rows);
+          return { id, shape: '' };
         }
         const declared = meta.declared;
         const fn = call(name, args.length, declared?.parameterDomain ?? meta.domain, declared?.resultDomain ?? meta.domain);
@@ -1004,15 +1041,20 @@
           const { bodyIndex, variables } = r.typeBinding;
           const local = new Map(scope), introduced = new Set();
           for (const v of variables) {
-            const name = t.children[v.index].value;
-            requireType(!introduced.has(name), `: repeated bound name ${name}`);
-            introduced.add(name);
-            const id = variable(v.fixedType ? [v.fixedType] : elements.map(([, type]) => type));
-            if (!v.fixedType) {
-              const domain = children[v.domainIndex] ??= visit(t.children[v.domainIndex], scope);
-              fromSet(`domain of ${name}`, domain.id, id);
+            const child = t.children[v.index];
+            const domain = !v.fixedType && (children[v.domainIndex] ??= visit(t.children[v.domainIndex], scope));
+            const rows = domain && v.elements.filter(([set]) => initial[domain.id].has(set));
+            if (domain) requireType(rows.length, ` in ${r.id}`);
+            const types = v.fixedType ? [v.fixedType] : rows.map(([, type]) => type);
+            for (let item = child; item; item = v.list ? item.children[1] : null) {
+              spend();
+              const name = (v.list ? item.children[0] : item).value;
+              requireType(!introduced.has(name), `: repeated bound name ${name}`);
+              introduced.add(name);
+              const id = variable(types);
+              if (domain) relation(`domain of ${name}`, [domain.id, id], rows);
+              local.set(name, id);
             }
-            local.set(name, id);
           }
           children[bodyIndex] = visit(t.children[bodyIndex], local);
         }
@@ -1170,6 +1212,8 @@
 
     const mismatch = Symbol();
     const varRx = /^[A-Za-z][A-Za-z0-9]*$/;
+    const nameSuffixRx = /^[A-Za-z0-9]+$/;
+    const scriptedNameRx = /^([A-Za-z][A-Za-z0-9]*)_([A-Za-z0-9]+)$/;
     const numRx = /^[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
     function parseTree(input) {
       guard(input.length <= limits.inputChars, 'input characters');
@@ -1191,6 +1235,13 @@
         try { return fn(); } catch (e) { pos = start; if (e !== mismatch) throw e; return null; }
       };
       const stopAt = (p, i, outer) => i + 1 < p.length && !p[i + 1].startsWith('@') ? new Set([p[i + 1]]) : outer;
+      function nameSuffix(at) {
+        if (ts[at] !== '_') return null;
+        const group = ts[at + 1] === '{', index = at + (group ? 2 : 1);
+        const label = ts[index];
+        return nameSuffixRx.test(label ?? '') && (!group || ts[index + 1] === '}') ?
+          { label, end: index + (group ? 2 : 1) } : null;
+      }
       const letterNode = r => {
         const explicit = take('\\mathit');
         if (explicit) need('{');
@@ -1201,11 +1252,13 @@
         if (explicit) {
           for (;;) {
             if (take('\\_')) value += '_';
-            else if (/^[A-Za-z0-9]+$/.test(ts[pos] ?? '')) value += ts[pos++];
+            else if (nameSuffixRx.test(ts[pos] ?? '')) value += ts[pos++];
             else break;
           }
           need('}');
         }
+        const suffix = varRx.test(value) && nameSuffix(pos);
+        if (suffix) { value += '_' + suffix.label; pos = suffix.end; }
         return node(r, [], value);
       };
       const numberNode = r => {
@@ -1219,9 +1272,10 @@
         const normal = mantissa.replace(/^0+(?=[0-9])/, '') + (exponent == null ? '' : 'e' + BigInt(exponent));
         return node(r, [], normal);
       };
-      function pattern(r, p, stop, left) {
+      function pattern(r, p, stop, juxtapose, left) {
         const values = new Map();
         if (left) values.set(r.fields[0][0], left);
+        const scoped = p.at(-2)?.startsWith('@') && p.at(-1)?.startsWith('@') && r.fences?.get(p.at(-1).slice(1))?.min;
         for (let i = left ? 1 : 0; i < p.length; i++) {
           const t = p[i];
           if (t === '\\diff' && bareDifferential() && p[i + 1]?.startsWith('@')) {
@@ -1236,9 +1290,10 @@
           }
           if (!t.startsWith('@')) { need(t); continue; }
           const name = t.slice(1), s = r.fields.find(f => f[0] === name)[1];
-          const value = read(s, i === p.length - 1 ? r.prec + (r.kind === 'led' && !r.right ? 1 : 0) :
-            (p[i + 1].startsWith('@') ? 101 : 0),
-            stopAt(p, i, stop));
+          const last = i === p.length - 1, beforeScope = scoped && i === p.length - 2;
+          const min = last ? (scoped || r.prec + (r.kind === 'led' && !r.right ? 1 : 0)) :
+            (!beforeScope && p[i + 1].startsWith('@') ? 101 : 0);
+          const value = read(s, min, stopAt(p, i, stop), last ? juxtapose : !beforeScope);
           if (values.has(name) && JSON.stringify(shape(value)) !== JSON.stringify(shape(values.get(name)))) miss();
           values.set(name, value);
         }
@@ -1247,17 +1302,17 @@
         const n = r.inner.fields.length;
         return node(r.outer, [node(r.inner, children.slice(0, n)), ...children.slice(n)]);
       }
-      function lead(s, stop, min) {
+      function lead(s, stop, min, juxtapose) {
         const rs = sorts.get(s);
         if (lists.has(s)) {
           const { one, more, sep } = lists.get(s), items = [];
           const target = one.fields[0][1], end = new Set(stop);
           if (sep.length) end.add(sep[0]);
-          items.push(read(target, 0, end));
+          items.push(read(target, 0, end, juxtapose));
           while (!stopped(stop)) {
             const item = attempt(() => {
               sep.forEach(need);
-              return read(target, 0, end);
+              return read(target, 0, end, juxtapose);
             });
             if (!item) break;
             items.push(item);
@@ -1281,13 +1336,16 @@
           } while (take('\\\\'));
           return node(r, cells, '', rows, cols);
         }
+        // A simple name with a label is a variable, even when its bare base is a constant.
+        const base = ts[pos], labeled = varRx.test(nameAliases.get(base) ?? base ?? '') && nameSuffix(pos + 1);
         // Try distinctive heads before patterns starting with another type.
         for (const cold of [false, true]) for (const r of [...rs, ...(views.get(s) ?? [])]) if (r.kind === 'atom' || !cold && r.kind === 'led') for (const p of r.spellings) {
           if (p[0].startsWith('@') !== cold || (!cold && ts[pos] !== p[0])) continue;
-          const t = attempt(() => pattern(r, p, stop));
+          if (labeled && p.length === 1) continue;
+          const t = attempt(() => pattern(r, p, stop, juxtapose));
           if (t) return t;
         }
-        for (const [open, close] of [['(', ')'], ['{', '}']]) if (ts[pos] === open) {
+        for (const [open, close] of [['(', ')'], ['{', '}'], ['[', ']']]) if (ts[pos] === open) {
           const t = attempt(() => { need(open); const t = read(s, 0, new Set([close])); need(close); return t; });
           if (t) return t;
         }
@@ -1296,10 +1354,10 @@
             if (r.kind === 'name') return letterNode(r);
             if (r.kind === 'number') return numberNode(r);
             if (r.kind === 'text' && ts[pos]?.startsWith(textToken)) return node(r, [], ts[pos++].slice(textToken.length));
-            if (r.kind === 'lift') return node(r, [read(r.fields[0][1], 0, stop)]);
+            if (r.kind === 'lift') return node(r, [read(r.fields[0][1], 0, stop, juxtapose)]);
             if (r.kind === 'led' && r.fields[0][1] !== s && r.prec >= min) {
-              const left = read(r.fields[0][1], 0, stop);
-              return operator([r], left, min, stop) || miss();
+              const left = read(r.fields[0][1], 0, stop, juxtapose);
+              return operator([r], left, min, stop, juxtapose) || miss();
             }
             miss();
           });
@@ -1307,24 +1365,24 @@
         }
         miss();
       }
-      function operator(rs, left, min, stop) {
+      function operator(rs, left, min, stop, juxtapose) {
         if (pos >= ts.length || stopped(stop)) return null;
         for (const r of rs) if (r.kind === 'led' && r.prec >= min && r.fields[0][1] === left.r.sort)
           for (const p of r.spellings) if (p[0].startsWith('@') && (p[1].startsWith('@') || p[1] === ts[pos])) {
-            const t = attempt(() => pattern(r, p, stop, left));
+            const t = attempt(() => pattern(r, p, stop, juxtapose, left));
             if (t) return t;
           }
-        for (const r of rs) if (implicit.has(r.id) && r.prec >= min && r.fields[0][1] === left.r.sort &&
+        for (const r of rs) if (juxtapose && implicit.has(r.id) && r.prec >= min && r.fields[0][1] === left.r.sort &&
           !['+', '-', '!', '^', '_'].includes(ts[pos])) {
           const right = attempt(() => read(r.fields[1][1], r.prec + 1, stop));
           if (right) return node(r, [left, right]);
         }
         return null;
       }
-      function read(s, min, stop) {
+      function read(s, min, stop, juxtapose = true) {
         guard(++steps <= limits.parseSteps, 'parser work');
         guard(++depth <= limits.depth, 'parser nesting');
-        const key = JSON.stringify([s, pos, min, ...stop]);
+        const key = JSON.stringify([s, pos, min, juxtapose, ...stop]);
         try {
           if (cache.has(key)) {
             const entry = cache.get(key);
@@ -1334,8 +1392,8 @@
           }
           cache.set(key, null);
           if (pos >= ts.length || stopped(stop)) miss();
-          let t = lead(s, stop, min);
-          for (let next; (next = operator(sorts.get(s), t, min, stop));) t = next;
+          let t = lead(s, stop, min, juxtapose);
+          for (let next; (next = operator(sorts.get(s), t, min, stop, juxtapose));) t = next;
           cache.set(key, [t, pos]);
           return t;
         } finally { depth--; }
@@ -1395,6 +1453,7 @@
       const left = parent.kind === 'led' && parent.output[0] === slot;
       const right = (parent.kind === 'led' || prefix(parent)) && parent.output.at(-1) === slot;
       if (!left && !right) return false;
+      if (left && leftMark(parent) === '_' && r.kind === 'name') return true;
       if (left && ((script(leftMark(parent)) && endsInScript(r)) ||
         (leftMark(parent) === '!' && leftMark(r) === '!'))) return true;
       if (prefix(parent) && prefix(r)) return true;
@@ -1420,7 +1479,11 @@
     }
     function renderNode(t, display) {
       const { r, children, value } = t;
-      if (r.kind === 'name') return nameTex.has(value) ? nameTex.get(value) + ' ' : `\\mathit{${value.replaceAll('_', '\\_')}}`;
+      if (r.kind === 'name') {
+        const labeled = scriptedNameRx.exec(value);
+        if (labeled) return `${nameTex.get(labeled[1]) ?? `\\mathit{${labeled[1]}}`}_{${labeled[2]}}`;
+        return nameTex.has(value) ? nameTex.get(value) + ' ' : `\\mathit{${value.replaceAll('_', '\\_')}}`;
+      }
       if (r.kind === 'number') return renderNumber(t, display);
       if (r.kind === 'text') return [...value].map(c => {
         if (display) {
