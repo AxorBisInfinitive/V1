@@ -44,22 +44,29 @@
 
     .entry {
       --side: calc(var(--gutter) * var(--scale));
+      --entry-limit: calc(100% - 2 * var(--side));
+      --input-start: calc(14px * var(--scale));
+      --input-end: calc(var(--input-start) + 1ch);
       position: absolute;
       inset: calc(var(--top) * var(--scale)) var(--side) auto;
-      inline-size: min(calc(100% - 2 * var(--side)),
-        max(calc(88px * var(--scale)), calc((var(--length, 0) + 1) * 1ch + 30px * var(--scale))));
+      inline-size: max-content;
+      min-inline-size: min(var(--entry-limit), calc(88px * var(--scale)));
+      max-inline-size: var(--entry-limit);
+      block-size: calc(46px * var(--scale));
       margin-inline: auto;
       font: calc(18px * var(--scale))/1 ui-monospace, Consolas, monospace;
     }
 
     .integer {
       display: block;
+      position: absolute;
+      inset: 0;
       appearance: none;
       box-sizing: border-box;
       inline-size: 100%;
-      block-size: calc(46px * var(--scale));
-      padding: 0 calc(14px * var(--scale));
-      padding-inline-end: calc(14px * var(--scale) + 1ch);
+      block-size: 100%;
+      padding: 0;
+      padding-inline: var(--input-start) var(--input-end);
       border: 0;
       border-bottom: var(--entry-border) solid #333;
       border-radius: 0;
@@ -78,9 +85,8 @@
     .integer:focus { border-color: #888; }
 
     .caret-mirror {
-      position: absolute;
-      inset: 0 auto auto 0;
-      inline-size: 0;
+      display: block;
+      padding-inline: var(--input-start) calc(var(--input-end) + 1ch + 2px * var(--scale));
       overflow: clip;
       white-space: pre;
       visibility: hidden;
@@ -1356,7 +1362,7 @@
     describeMode(legacyRequested);
     const localPage = location.protocol === 'file:';
     let selectedGrammar, grammarRequest;
-    let inputLength = 0, inputRevision = 0;
+    let inputRevision = 0;
     let composing = false;
     let caretFrame = 0, revealCaret = false;
     let worker;
@@ -1643,6 +1649,7 @@
       if (caretFrame) return;
       caretFrame = requestAnimationFrame(() => {
         caretFrame = 0;
+        syncFieldWidth();
         const reveal = revealCaret;
         revealCaret = false;
         caret.hidden = document.activeElement !== input || composing
@@ -1653,7 +1660,6 @@
         const start = parseFloat(style.paddingLeft);
         const width = input.getBoundingClientRect().width - start - parseFloat(style.paddingRight);
         const index = input.selectionEnd;
-        if (caretText.data !== input.value) caretText.data = input.value;
         caretRange.setStart(caretText, 0);
         caretRange.setEnd(caretText, index);
         const offset = caretRange.getBoundingClientRect().width;
@@ -1681,14 +1687,16 @@
     }).observe(input);
     queueCaret();
 
-    function syncInput() {
-      inputRevision++;
-      const length = input.value.length;
-      if (length !== inputLength) {
-        inputLength = length;
-        entry.style.setProperty('--length', length);
+    function syncFieldWidth() {
+      if (caretText.data !== input.value) {
+        caretText.data = input.value;
         fitViewBounds();
       }
+    }
+
+    function syncInput() {
+      inputRevision++;
+      syncFieldWidth();
       queueCaret();
     }
 
@@ -1699,9 +1707,7 @@
       input.setRangeText(text.replace(/\r\n?|\n/g, ' '), input.selectionStart, input.selectionEnd, 'end');
       syncInput();
     });
-    input.addEventListener('input', event => {
-      if (!event.isComposing) syncInput();
-    });
+    input.addEventListener('input', syncInput);
     input.addEventListener('compositionstart', () => {
       composing = true;
       queueCaret();
@@ -2137,7 +2143,7 @@
       event.preventDefault();
       if (composing) return;
       if (coarsePointer.matches) input.blur();
-      inputRevision++;
+      syncInput();
       const revision = ++submission, text = input.value, equation = equationOutput;
       if (calculating) stopWorker();
       if (!text.trim()) {
