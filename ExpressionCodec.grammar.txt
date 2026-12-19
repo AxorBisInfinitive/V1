@@ -8,11 +8,11 @@ roots	Expr	Stmt
 # specified visual binding, or min - 1. A separator only fences exposed tokens.
 
 # Literals and operators
-rule	identifier	Name	1	name	-	-
+rule	identifier	Name	4	name	-	-
 rule	number	Expr	1	number	-	-
 rule	text_value	Text	1	text	-	-
 rule	text	Expr	8	atom	value:Text	\text{@value}
-rule	symbol	Expr	1	lift	value:Name	-
+rule	symbol	Expr	4	lift	value:Name	-
 rule	pi	Expr	1	atom	-	\pi
 alias	pi	π
 rule	e	Expr	1	atom	-	e
@@ -28,7 +28,7 @@ alias	infinity	∞
 rule	imaginary	Expr	1	atom	-	\mathrm{i}
 rule	add	Expr	1	led:20	a:Expr,b:Expr	@a+@b
 rule	sub	Expr	1	led:20	a:Expr,b:Expr	@a-@b
-rule	mul	Expr	1	led:30	a:Expr,b:Expr	@a\cdot @b
+rule	mul	Expr	4	led:30	a:Expr,b:Expr	@a\cdot @b
 alias	mul	@a\times @b
 alias	mul	@a*@b
 implicit	mul
