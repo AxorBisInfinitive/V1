@@ -585,24 +585,28 @@ public final class ExpressionCodec {
         }
 
         String render(Node t) {
+            return render(t, false);
+        }
+
+        private String render(Node t, boolean nested) {
             Rule r = t.rule();
             List<Node> cs = t.children();
             return switch (r.kind) {
                 case "name" -> nameTex.containsKey(t.value()) ? nameTex.get(t.value()) + " " : "\\mathit{" + t.value().replace("_", "\\_") + "}";
                 case "number" -> t.value().contains("e") ? "\\mathrm{" + t.value() + "}" : t.value();
                 case "text" -> escapeText(t.value());
-                case "listOne", "lift" -> render(cs.getFirst());
-                case "listMore" -> render(cs.getFirst()) + (r.pattern.equals("-") ? "" : r.pattern) + render(cs.get(1));
+                case "listOne", "lift" -> render(cs.getFirst(), true);
+                case "listMore" -> render(cs.getFirst(), true) + (r.pattern.equals("-") ? "" : r.pattern) + render(cs.get(1), true);
                 case "grid" -> {
                     var rows = new ArrayList<String>();
                     for (int i = 0; i < cs.size(); i += t.cols())
-                        rows.add(String.join("&", cs.subList(i, i + t.cols()).stream().map(this::render).toList()));
+                        rows.add(String.join("&", cs.subList(i, i + t.cols()).stream().map(child -> render(child, true)).toList()));
                     yield String.join("\\\\", rows);
                 }
                 default -> {
                     String tex = SLOT.matcher(r.emit).replaceAll(m ->
-                            java.util.regex.Matcher.quoteReplacement(render(cs.get(r.field(m.group(1))))));
-                    if (r.kind.equals("led")) yield "\\left(" + tex + "\\right)";
+                            java.util.regex.Matcher.quoteReplacement(render(cs.get(r.field(m.group(1))), true)));
+                    if (r.kind.equals("led") && (nested || !r.sort.equals(roots.get(1)))) yield "\\left(" + tex + "\\right)";
                     yield tex.matches("(?s).*\\\\[A-Za-z]+$") ? tex + " " : tex;
                 }
             };

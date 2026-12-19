@@ -563,7 +563,7 @@
       const unexpected = ts[furthest];
       fail(`Unexpected token ${furthest + 1}: ${unexpected?.startsWith(textToken) ? 'text' : unexpected ?? 'end of input'}`);
     }
-    function render(t, display = false) {
+    function render(t, display = false, nested = false) {
       const { r, children, value } = t;
       if (r.kind === 'name') return nameTex.has(value) ? nameTex.get(value) + ' ' : `\\mathit{${value.replaceAll('_', '\\_')}}`;
       if (r.kind === 'number') return value.includes('e') ? `\\mathrm{${value}}` : value;
@@ -576,7 +576,7 @@
         }
         return textMacro.get(c) ?? (textEscapes.includes(c) ? '\\' + c : c);
       }).join('');
-      const childTex = c => render(c, display);
+      const childTex = c => render(c, display, true);
       if (r.kind === 'listOne' || r.kind === 'lift') return childTex(children[0]);
       if (r.kind === 'listMore') return childTex(children[0]) + (r.pattern === '-' ? '' : r.pattern) + childTex(children[1]);
       if (r.kind === 'grid') {
@@ -585,7 +585,8 @@
         return rows.join('\\\\');
       }
       const tex = r.emit.replace(/@([a-z][a-z0-9]*)/g, (_, n) => childTex(children[r.fields.findIndex(f => f[0] === n)]));
-      return r.kind === 'led' ? `\\left(${tex}\\right)` : /\\[A-Za-z]+$/.test(tex) ? tex + ' ' : tex;
+      if (r.kind === 'led' && (nested || r.sort !== roots[1])) return `\\left(${tex}\\right)`;
+      return /\\[A-Za-z]+$/.test(tex) ? tex + ' ' : tex;
     }
     const shape = t => [t.r.id, ...(t.value || t.r.kind === 'text' ? [t.value] : []),
       ...(t.rows ? [t.rows, t.cols] : []), ...t.children.map(shape)];
