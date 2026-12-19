@@ -57,10 +57,10 @@
       fail('Unclosed \\text group');
     }
     // Keep payloads opaque to math tokenization, including spacing and Unicode minus.
-    function tokens(s, normalize) {
+    function tokens(s, normalize, preserveScalable = false) {
       const out = [], scan = /\\(?:[A-Za-z]+|[\s\S])/gu;
       const math = chunk => out.push(...((normalize ? normalize(chunk) : chunk).match(tokenRx) ?? [])
-        .filter(t => !ignored.has(t) && t !== '\\ '));
+        .filter(t => (!ignored.has(t) && t !== '\\ ') || preserveScalable && (t === '\\left' || t === '\\right')));
       if (!textLiterals) {
         math(s);
         return out;
@@ -80,7 +80,7 @@
       return out;
     }
     const parts = s => s.split(/(@[a-z][a-z0-9]*)/g).flatMap((s, i) => i % 2 ? [s] : tokens(s));
-    const rules = new Map(), sorts = new Map(), aliases = [], sugars = [], implicit = new Set();
+    const rules = new Map(), sorts = new Map(), aliases = [], sugars = [], fences = [], implicit = new Set();
     const nameAliases = new Map(), nameTex = new Map(), views = new Map();
     let roots;
     const add = (id, sort, weight, mode, children, pattern, emit) => {
@@ -116,6 +116,9 @@
         } else if (f[0] === 'sugar') {
           check(f.length === 4, 'Invalid sugar columns');
           sugars.push(f.slice(1));
+        } else if (f[0] === 'fence') {
+          check(f.length === 4, 'Invalid fence columns');
+          fences.push(f.slice(1));
         } else if (f[0] === 'implicit') {
           check(f.length === 2 && !implicit.has(f[1]), 'Invalid implicit operator');
           implicit.add(f[1]);
@@ -162,8 +165,21 @@
         const refs = [...r.emit.matchAll(/@([a-z][a-z0-9]*)/g)].map(m => m[1]);
         check(new Set(refs).size === r.fields.length &&
           refs.every(n => r.fields.some(f => f[0] === n)), `Invalid output for ${r.id}`);
+        r.output = parts(r.emit);
       } else check((r.kind === 'lift' && r.fields.length === 1) ||
         (['name', 'number', 'text'].includes(r.kind) && !r.fields.length), `Invalid signature for ${r.id}`);
+    }
+    for (const [id, slot, mode] of fences) {
+      const r = rules.get(id);
+      const scope = /^scope:([1-9][0-9]?|100)(?::(0|[1-9][0-9]?|100))?$/.exec(mode);
+      const delimiter = tokens(mode);
+      check(r?.output && r.fields.some(([name]) => name === slot) && !r.fences?.has(slot) &&
+        (scope || !mode.startsWith('scope:') && delimiter.length === 1 && delimiter[0] === mode),
+        `Invalid fence for ${id}.${slot}`);
+      const min = scope && Number(scope[1]);
+      (r.fences ??= new Map()).set(slot, scope ? { min } : { separator: delimiter[0] });
+      if (scope && r.output.slice(-3).join(' ') === `{ @${slot} }`)
+        r.binding = scope[2] === undefined ? min - 1 : Number(scope[2]);
     }
     for (const [id, s] of aliases) {
       const r = rules.get(id);
@@ -563,7 +579,60 @@
       const unexpected = ts[furthest];
       fail(`Unexpected token ${furthest + 1}: ${unexpected?.startsWith(textToken) ? 'text' : unexpected ?? 'end of input'}`);
     }
-    function render(t, display = false, nested = false) {
+    const group = tex => `\\left(${tex}\\right)`;
+    const prefix = r => r.kind === 'atom' && r.prec > 0 && r.output.at(-1)?.startsWith('@');
+    const leftMark = r => r.kind === 'led' ? r.output[1] : undefined;
+    const script = mark => mark === '^' || mark === '_';
+    const binding = r => r.binding ?? (r.kind === 'led' || prefix(r) ? r.prec : 101);
+    const opens = new Set(['(', '{', '[', '\\{', '\\lvert', '\\lVert', '\\lfloor', '\\lceil', '\\langle', '\\begin']);
+    const closes = new Set([')', '}', ']', '\\}', '\\rvert', '\\rVert', '\\rfloor', '\\rceil', '\\rangle', '\\end']);
+    function separatorAtSurface(tex, separator) {
+      let depth = 0;
+      const ts = tokens(tex, undefined, true);
+      for (let i = 0; i < ts.length; i++) {
+        const token = ts[i];
+        if (depth === 0 && token === separator) return true;
+        if (token === '\\left' || token === '\\right') {
+          depth += token === '\\left' ? 1 : -1;
+          i++;
+        } else if (opens.has(token)) depth++;
+        else if (closes.has(token)) depth--;
+      }
+      return false;
+    }
+    // A script cannot be appended to the same TeX nucleus a second time.
+    function endsInScript(r) {
+      const output = r.output;
+      if (r.kind === 'led' && script(leftMark(r))) return true;
+      if (output?.at(-1) !== '}') return false;
+      let depth = 0;
+      for (let i = output.length - 1; i >= 0; i--) {
+        if (output[i] === '}') depth++;
+        else if (output[i] === '{' && --depth === 0) return script(output[i - 1]);
+      }
+      return false;
+    }
+    function needsFence(parent, name, child, tex, display) {
+      while (child.r.kind === 'lift') child = child.children[0];
+      const r = child.r;
+      const mode = parent.fences?.get(name);
+      if (mode?.min !== undefined) return binding(r) < mode.min;
+      if (mode?.separator && separatorAtSurface(display ? renderNode(child, false) : tex, mode.separator)) return true;
+      const slot = '@' + name;
+      const left = parent.kind === 'led' && parent.output[0] === slot;
+      const right = (parent.kind === 'led' || prefix(parent)) && parent.output.at(-1) === slot;
+      if (!left && !right) return false;
+      if (left && ((script(leftMark(parent)) && endsInScript(r)) ||
+        (leftMark(parent) === '!' && leftMark(r) === '!'))) return true;
+      if (prefix(parent) && prefix(r)) return true;
+      if (r.binding !== undefined) return binding(r) < parent.prec || left && binding(r) === parent.prec;
+      if (prefix(r)) return left && r.prec <= parent.prec;
+      if (r.kind !== 'led') return false;
+      if (r.prec !== parent.prec) return r.prec < parent.prec;
+      if (left) return r.right && r.output.at(-1)?.startsWith('@');
+      return parent.kind === 'led' && !parent.right;
+    }
+    function renderNode(t, display) {
       const { r, children, value } = t;
       if (r.kind === 'name') return nameTex.has(value) ? nameTex.get(value) + ' ' : `\\mathit{${value.replaceAll('_', '\\_')}}`;
       if (r.kind === 'number') return value.includes('e') ? `\\mathrm{${value}}` : value;
@@ -576,7 +645,7 @@
         }
         return textMacro.get(c) ?? (textEscapes.includes(c) ? '\\' + c : c);
       }).join('');
-      const childTex = c => render(c, display, true);
+      const childTex = c => renderNode(c, display);
       if (r.kind === 'listOne' || r.kind === 'lift') return childTex(children[0]);
       if (r.kind === 'listMore') return childTex(children[0]) + (r.pattern === '-' ? '' : r.pattern) + childTex(children[1]);
       if (r.kind === 'grid') {
@@ -584,9 +653,17 @@
         for (let i = 0; i < children.length; i += t.cols) rows.push(children.slice(i, i + t.cols).map(childTex).join('&'));
         return rows.join('\\\\');
       }
-      const tex = r.emit.replace(/@([a-z][a-z0-9]*)/g, (_, n) => childTex(children[r.fields.findIndex(f => f[0] === n)]));
-      if (r.kind === 'led' && (nested || r.sort !== roots[1])) return `\\left(${tex}\\right)`;
+      const tex = r.emit.replace(/@([a-z][a-z0-9]*)/g, (_, name) => {
+        const child = children[r.fields.findIndex(f => f[0] === name)];
+        const rendered = childTex(child);
+        return needsFence(r, name, child, rendered, display) ? group(rendered) : rendered;
+      });
       return /\\[A-Za-z]+$/.test(tex) ? tex + ' ' : tex;
+    }
+    function render(t, display = false) {
+      const tex = renderNode(t, display);
+      // A signed numeric expression must not trigger integer encoding on re-entry.
+      return /^[+-][0-9]+$/.test(tex) ? `{${tex}}` : tex;
     }
     const shape = t => [t.r.id, ...(t.value || t.r.kind === 'text' ? [t.value] : []),
       ...(t.rows ? [t.rows, t.cols] : []), ...t.children.map(shape)];

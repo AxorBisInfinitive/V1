@@ -93,16 +93,21 @@ public final class ExpressionCodec {
         throw new IllegalArgumentException("Unclosed \\text group");
     }
 
-    private static void appendMath(List<String> out, String chunk, UnaryOperator<String> normalize) {
+    private static void appendMath(List<String> out, String chunk, UnaryOperator<String> normalize, boolean preserveScalable) {
         TOKEN.matcher(normalize == null ? chunk : normalize.apply(chunk)).results().map(m -> m.group())
-                .filter(t -> !IGNORED.contains(t)).forEach(out::add);
+                .filter(t -> !IGNORED.contains(t) || preserveScalable && (t.equals("\\left") || t.equals("\\right")))
+                .forEach(out::add);
     }
 
     // Keep text payloads outside math normalization and whitespace handling.
     private static List<String> tokens(String s, boolean textLiterals, UnaryOperator<String> normalize) {
+        return tokens(s, textLiterals, normalize, false);
+    }
+
+    private static List<String> tokens(String s, boolean textLiterals, UnaryOperator<String> normalize, boolean preserveScalable) {
         var out = new ArrayList<String>();
         if (!textLiterals) {
-            appendMath(out, s, normalize);
+            appendMath(out, s, normalize, preserveScalable);
             return out;
         }
         var scan = COMMAND.matcher(s);
@@ -113,12 +118,12 @@ public final class ExpressionCodec {
             while (open < s.length() && " \t\r\n".indexOf(s.charAt(open)) >= 0) open++;
             if (open == s.length() || s.charAt(open) != '{' || normalize == null && open + 1 == s.length()) continue;
             TextGroup group = readText(s, open + 1);
-            appendMath(out, s.substring(start, scan.start()), normalize);
+            appendMath(out, s.substring(start, scan.start()), normalize, preserveScalable);
             Collections.addAll(out, "\\text", "{", TEXT_TOKEN + group.value(), "}");
             start = group.end();
             scan.region(start, s.length());
         }
-        appendMath(out, s.substring(start), normalize);
+        appendMath(out, s.substring(start), normalize, preserveScalable);
         return out;
     }
 
@@ -149,12 +154,16 @@ public final class ExpressionCodec {
     }
 
     private record Field(String name, String sort) {}
+    private record Fence(int min, String separator) {}
     private static final class Rule {
         final String id, sort, pattern, emit;
         final int weight, prec;
         final boolean right;
         final List<Field> fields;
         final List<List<String>> spellings = new ArrayList<>();
+        final Map<String, Fence> fences = new HashMap<>();
+        List<String> output = List.of();
+        int binding = -1;
         String kind;
         Rule outer, inner;
 
@@ -260,6 +269,7 @@ public final class ExpressionCodec {
         Codec(String source) {
             var aliases = new ArrayList<String[]>();
             var sugars = new ArrayList<String[]>();
+            var fences = new ArrayList<String[]>();
             int line = 0;
             for (String text : source.replaceFirst("^\uFEFF", "").split("\\r?\\n", -1)) {
                 line++;
@@ -282,6 +292,10 @@ public final class ExpressionCodec {
                         case "sugar" -> {
                             require(f.length == 4, "Invalid sugar columns");
                             sugars.add(f);
+                        }
+                        case "fence" -> {
+                            require(f.length == 4, "Invalid fence columns");
+                            fences.add(f);
                         }
                         case "implicit" -> require(f.length == 2 && implicit.add(f[1]), "Invalid implicit operator");
                         case "name" -> {
@@ -322,9 +336,26 @@ public final class ExpressionCodec {
                         var refs = SLOT.matcher(r.emit).results().map(m -> m.group(1)).toList();
                         require(new HashSet<>(refs).size() == r.fields.size()
                                 && refs.stream().allMatch(n -> r.field(n) >= 0), "Invalid output for " + r.id);
+                        r.output = parts(r.emit, textLiterals);
                     }
                     case "lift" -> require(r.fields.size() == 1, "Invalid signature for " + r.id);
                     default -> require(r.fields.isEmpty(), "Invalid signature for " + r.id);
+                }
+            }
+            var scope = Pattern.compile("scope:([1-9][0-9]?|100)(?::(0|[1-9][0-9]?|100))?");
+            for (String[] f : fences) {
+                Rule r = rules.get(f[1]);
+                var match = scope.matcher(f[3]);
+                boolean isScope = match.matches();
+                var delimiter = tokens(f[3], textLiterals, null);
+                require(r != null && !r.output.isEmpty() && r.field(f[2]) >= 0 && !r.fences.containsKey(f[2])
+                        && (isScope || !f[3].startsWith("scope:") && delimiter.equals(List.of(f[3]))),
+                        "Invalid fence for " + f[1] + "." + f[2]);
+                int min = isScope ? Integer.parseInt(match.group(1)) : 0;
+                r.fences.put(f[2], new Fence(min, isScope ? null : delimiter.getFirst()));
+                if (isScope && r.output.size() >= 3 && r.output.subList(r.output.size() - 3, r.output.size())
+                        .equals(List.of("{", "@" + f[2], "}"))) {
+                    r.binding = match.group(2) == null ? min - 1 : Integer.parseInt(match.group(2));
                 }
             }
             for (String[] a : aliases) {
@@ -585,28 +616,100 @@ public final class ExpressionCodec {
         }
 
         String render(Node t) {
-            return render(t, false);
+            String tex = renderNode(t);
+            // Keep a signed numeric expression distinct from an integer to encode.
+            return tex.matches("[+-][0-9]+") ? "{" + tex + "}" : tex;
         }
 
-        private String render(Node t, boolean nested) {
+        private static boolean prefix(Rule r) {
+            return r.kind.equals("atom") && r.prec > 0 && !r.output.isEmpty() && r.output.getLast().startsWith("@");
+        }
+
+        private static int binding(Rule r) {
+            return r.binding >= 0 ? r.binding : r.kind.equals("led") || prefix(r) ? r.prec : 101;
+        }
+
+        private static String leftMark(Rule r) { return r.kind.equals("led") && r.output.size() > 1 ? r.output.get(1) : ""; }
+        private static boolean script(String mark) { return mark.equals("^") || mark.equals("_"); }
+        private static final Set<String> OPEN_FENCES = Set.of("(", "{", "[", "\\{", "\\lvert", "\\lVert",
+                "\\lfloor", "\\lceil", "\\langle", "\\begin");
+        private static final Set<String> CLOSE_FENCES = Set.of(")", "}", "]", "\\}", "\\rvert", "\\rVert",
+                "\\rfloor", "\\rceil", "\\rangle", "\\end");
+
+        private boolean separatorAtSurface(String tex, String separator) {
+            int depth = 0;
+            var ts = tokens(tex, textLiterals, null, true);
+            for (int i = 0; i < ts.size(); i++) {
+                String token = ts.get(i);
+                if (depth == 0 && token.equals(separator)) return true;
+                if (token.equals("\\left") || token.equals("\\right")) {
+                    depth += token.equals("\\left") ? 1 : -1;
+                    i++;
+                } else if (OPEN_FENCES.contains(token)) depth++;
+                else if (CLOSE_FENCES.contains(token)) depth--;
+            }
+            return false;
+        }
+
+        // A script cannot be appended to the same TeX nucleus a second time.
+        private static boolean endsInScript(Rule r) {
+            if (script(leftMark(r))) return true;
+            if (r.output.isEmpty() || !r.output.getLast().equals("}")) return false;
+            int depth = 0;
+            for (int i = r.output.size() - 1; i >= 0; i--) {
+                String token = r.output.get(i);
+                if (token.equals("}")) depth++;
+                else if (token.equals("{") && --depth == 0) return i > 0 && script(r.output.get(i - 1));
+            }
+            return false;
+        }
+
+        private boolean needsFence(Rule parent, String name, Node child, String tex) {
+            while (child.rule().kind.equals("lift")) child = child.children().getFirst();
+            Rule r = child.rule();
+            Fence fence = parent.fences.get(name);
+            if (fence != null) {
+                if (fence.min() > 0) return binding(r) < fence.min();
+                if (separatorAtSurface(tex, fence.separator())) return true;
+            }
+            String slot = "@" + name;
+            boolean left = parent.kind.equals("led") && parent.output.getFirst().equals(slot);
+            boolean right = (parent.kind.equals("led") || prefix(parent)) && parent.output.getLast().equals(slot);
+            if (!left && !right) return false;
+            if (left && (script(leftMark(parent)) && endsInScript(r)
+                    || leftMark(parent).equals("!") && leftMark(r).equals("!"))) return true;
+            if (prefix(parent) && prefix(r)) return true;
+            if (r.binding >= 0) return r.binding < parent.prec || left && r.binding == parent.prec;
+            if (prefix(r)) return left && r.prec <= parent.prec;
+            if (!r.kind.equals("led")) return false;
+            if (r.prec != parent.prec) return r.prec < parent.prec;
+            if (left) return r.right && r.output.getLast().startsWith("@");
+            return parent.kind.equals("led") && !parent.right;
+        }
+
+        private String renderNode(Node t) {
             Rule r = t.rule();
             List<Node> cs = t.children();
             return switch (r.kind) {
                 case "name" -> nameTex.containsKey(t.value()) ? nameTex.get(t.value()) + " " : "\\mathit{" + t.value().replace("_", "\\_") + "}";
                 case "number" -> t.value().contains("e") ? "\\mathrm{" + t.value() + "}" : t.value();
                 case "text" -> escapeText(t.value());
-                case "listOne", "lift" -> render(cs.getFirst(), true);
-                case "listMore" -> render(cs.getFirst(), true) + (r.pattern.equals("-") ? "" : r.pattern) + render(cs.get(1), true);
+                case "listOne", "lift" -> renderNode(cs.getFirst());
+                case "listMore" -> renderNode(cs.getFirst()) + (r.pattern.equals("-") ? "" : r.pattern) + renderNode(cs.get(1));
                 case "grid" -> {
                     var rows = new ArrayList<String>();
                     for (int i = 0; i < cs.size(); i += t.cols())
-                        rows.add(String.join("&", cs.subList(i, i + t.cols()).stream().map(child -> render(child, true)).toList()));
+                        rows.add(String.join("&", cs.subList(i, i + t.cols()).stream().map(this::renderNode).toList()));
                     yield String.join("\\\\", rows);
                 }
                 default -> {
-                    String tex = SLOT.matcher(r.emit).replaceAll(m ->
-                            java.util.regex.Matcher.quoteReplacement(render(cs.get(r.field(m.group(1))), true)));
-                    if (r.kind.equals("led") && (nested || !r.sort.equals(roots.get(1)))) yield "\\left(" + tex + "\\right)";
+                    String tex = SLOT.matcher(r.emit).replaceAll(m -> {
+                        String name = m.group(1);
+                        Node child = cs.get(r.field(name));
+                        String rendered = renderNode(child);
+                        if (needsFence(r, name, child, rendered)) rendered = "\\left(" + rendered + "\\right)";
+                        return java.util.regex.Matcher.quoteReplacement(rendered);
+                    });
                     yield tex.matches("(?s).*\\\\[A-Za-z]+$") ? tex + " " : tex;
                 }
             };

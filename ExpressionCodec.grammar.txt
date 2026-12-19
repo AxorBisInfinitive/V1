@@ -3,6 +3,9 @@ roots	Expr	Stmt
 # call	id	sort	weight	TeX head	slots
 # alias	id	input pattern
 # name	identifier	TeX command
+# fence	id	slot	scope:min[:binding] | separator token
+# scope groups a value below min; a trailing scoped slot gives its rule the
+# specified visual binding, or min - 1. A separator only fences exposed tokens.
 
 # Literals and operators
 rule	identifier	Name	1	name	-	-
@@ -37,9 +40,9 @@ rule	pow	Expr	1	led:60:right	a:Expr,b:Expr	@a^{@b}
 alias	pow	@a^@b
 rule	subscript	Expr	1	led:65	a:Expr,b:Expr	@a_{@b}
 alias	subscript	@a_@b
-rule	pos	Expr	2	atom:40	value:Expr	+{@value}	+\left(@value\right)
+rule	pos	Expr	2	atom:40	value:Expr	+{@value}	+@value
 alias	pos	+@value
-rule	neg	Expr	2	atom:40	value:Expr	-{@value}	-\left(@value\right)
+rule	neg	Expr	2	atom:40	value:Expr	-{@value}	-@value
 alias	neg	-@value
 rule	double_factorial	Expr	2	led:70	value:Expr	@value!!
 alias	double_factorial	\operatorname{double\_factorial}(@value)
@@ -342,6 +345,36 @@ alias	branch	@value&\text{if}@condition
 rule	otherwise	Branch	1	atom	value:Expr	@value&\text{otherwise}
 alias	otherwise	@value&\text{else}
 rule	piecewise	Expr	2	atom	rows:Branches	\begin{cases}@rows\end{cases}
+
+# Visible scopes and separators that ordinary operator precedence cannot express.
+fence	conditional_probability	event	\mid
+fence	conditional_probability	given	\mid
+fence	probability	event	\mid
+fence	limit	body	scope:30
+fence	limitleft	body	scope:30
+fence	limitright	body	scope:30
+fence	limsup	body	scope:30
+fence	liminf	body	scope:30
+fence	sum	body	scope:30
+fence	sum_condition	body	scope:30
+fence	product	body	scope:30
+fence	integral	body	scope:21
+fence	integral_bounds	body	scope:21
+fence	double_integral	body	scope:21
+fence	triple_integral	body	scope:21
+fence	derivative	body	scope:40
+fence	nth_derivative	body	scope:40
+fence	partial	body	scope:40
+fence	partial_mixed	body	scope:40
+fence	gradient	body	scope:40
+fence	divergence	body	scope:40
+fence	curl	body	scope:40
+fence	angle	value	scope:40
+fence	not	value	scope:11:8
+fence	forall	body	scope:8:0
+fence	exists	body	scope:8:0
+fence	forall_in	body	scope:8:0
+fence	exists_in	body	scope:8:0
 
 name	alpha	\alpha
 name	beta	\beta
