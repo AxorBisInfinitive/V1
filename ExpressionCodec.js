@@ -188,10 +188,11 @@
       return out;
     }
     const parts = s => s.split(/(@[a-z][a-z0-9]*)/g).flatMap((s, i) => i % 2 ? [s] : tokens(s));
-    const rules = new Map(), sorts = new Map(), aliases = [], sugars = [], fences = [], typeBindings = [], implicit = new Set();
+    const rules = new Map(), sorts = new Map(), aliases = [], bareForms = [], sugars = [], fences = [], typeBindings = [], implicit = new Set();
     const sortTypes = new Map(), typeDomains = new Map(), typeParents = new Map(), callableConstructors = new Set();
     const typingSpecs = [], typeReferences = [], axisTypes = new Map(), shapeSpecs = [], inferenceSpecs = [], axisSpecs = [];
-    const nameAliases = new Map(), nameTex = new Map(), views = new Map();
+    const callOverloadSpecs = [], predicateViews = new Map();
+    const nameAliases = new Map(), nameTex = new Map(), nameStyles = new Map(), scriptHeads = new Set(), views = new Map();
     let roots, textIndexSpec;
     const add = (id, sort, weight, mode, children, pattern, emit) => {
       const [kind, binding = '0', associativity = 'left'] = mode.split(':');
@@ -411,6 +412,9 @@
         } else if (f[0] === 'alias') {
           check(f.length === 3, 'Invalid alias');
           aliases.push(f.slice(1));
+        } else if (f[0] === 'bare') {
+          check(f.length === 3, 'Invalid bare spelling');
+          bareForms.push(f.slice(1));
         } else if (f[0] === 'sugar') {
           check(f.length === 4, 'Invalid sugar columns');
           sugars.push(f.slice(1));
@@ -455,10 +459,17 @@
         } else if (f[0] === 'type-reference') {
           check(f.length === 3, 'Invalid type reference columns');
           typeReferences.push(f.slice(1));
-        } else if (['infer-name', 'infer-call', 'infer-declaration'].includes(f[0])) {
-          check(f.length === (f[0] === 'infer-name' ? 3 : 5) || f[0] === 'infer-call' && f.length === 6,
+        } else if (['infer-name', 'infer-call', 'infer-declaration', 'infer-predicate'].includes(f[0])) {
+          check(f.length === (f[0] === 'infer-name' ? 3 : 5) ||
+            f[0] === 'infer-call' && f.length === 6,
             'Invalid inference columns');
           inferenceSpecs.push(f);
+        } else if (f[0] === 'infer-call-overload') {
+          check(f.length === 3 && /^[A-Za-z][A-Za-z0-9]*$/.test(f[2]), 'Invalid inferred call overload');
+          callOverloadSpecs.push(f.slice(1));
+        } else if (f[0] === 'type-predicate-view') {
+          check(f.length === 3 && !predicateViews.has(f[1]), 'Invalid predicate view');
+          predicateViews.set(f[1], f[2]);
         } else if (f[0] === 'implicit') {
           check(f.length === 2 && !implicit.has(f[1]), 'Invalid implicit operator');
           implicit.add(f[1]);
@@ -467,6 +478,13 @@
             !nameAliases.has(f[2]) && !nameTex.has(f[1]), 'Invalid name alias');
           nameAliases.set(f[2], f[1]);
           nameTex.set(f[1], f[2]);
+        } else if (f[0] === 'name-style') {
+          check(f.length === 3 && /^[a-z][a-z0-9]*$/.test(f[1]) && /^\\[A-Za-z]+$/.test(f[2]) &&
+            !nameStyles.has(f[1]) && ![...nameStyles.values()].includes(f[2]), 'Invalid name style');
+          nameStyles.set(f[1], f[2]);
+        } else if (f[0] === 'script-head') {
+          check(f.length === 2 && /^[A-Za-z]$/.test(f[1]) && !scriptHeads.has(f[1]), 'Invalid script head');
+          scriptHeads.add(f[1]);
         } else if (f[0] === 'call') {
           check(f.length === 6, 'Invalid call columns');
           const [, id, sort, weight, head, fields] = f;
@@ -566,7 +584,8 @@
     };
     for (const [id, slot] of typeReferences) {
       const r = rules.get(id), nameRule = nameRuleFor(r?.fields[0]?.[1]);
-      check(r?.kind === 'lift' && r.fields[0][0] === slot && nameRule && r.typings.length === 1 &&
+      check(r && ['lift', 'atom'].includes(r.kind) && r.fields.length === 1 && r.fields[0][0] === slot &&
+        nameRule && r.typings.length === 1 &&
         r.typings[0].inputs[0] === nameRule.typings[0].output && !r.typeReference, `Invalid type reference for ${id}`);
       r.typeReference = nameRule;
     }
@@ -577,6 +596,8 @@
       const bodyIndex = r?.fields.findIndex(([name]) => name === body) ?? -1;
       const fixed = /^fixed:([A-Z][A-Za-z0-9]*)$/.exec(sourceType);
       const inferred = /^inferred:([A-Z][A-Za-z0-9]*)$/.exec(sourceType);
+      const elementOrFixed = /^element-or-fixed:([A-Z][A-Za-z0-9]*)$/.exec(sourceType);
+      const fromDomain = sourceType === 'domain' || sourceType === 'element' || elementOrFixed;
       const types = fixed && typeSet.has(fixed[1]) ? [fixed[1]] : typeDomains.get(inferred?.[1]);
       const variableSort = r?.fields[variableIndex]?.[1], list = lists.get(variableSort);
       const nameRule = nameRuleFor(list ? list.one.fields[0][1] : variableSort);
@@ -586,13 +607,16 @@
         (!binding || binding.bodyIndex === bodyIndex && !binding.variables.some(v => v.index === variableIndex)) &&
         r.typings.every(({ inputs }) => list ? nameTypes.has(inputs[variableIndex]) : inputs[variableIndex] === nameRule.typings[0].output) &&
         bodyIndex >= 0 && bodyIndex !== variableIndex &&
-        (sourceType === 'element' ? domainIndex >= 0 && domainIndex !== variableIndex && domainIndex !== bodyIndex :
+        (fromDomain ?
+          domainIndex >= 0 && domainIndex !== variableIndex && domainIndex !== bodyIndex :
           types?.length && domain === '-'), `Invalid type binding for ${id}`);
-      const sets = sourceType === 'element' && [...new Set(r.typings.map(t => t.inputs[domainIndex]))];
-      if (sets) check(sets.every(type => elements.has(type)), `Binding domain must be a typed set for ${id}`);
+      const domains = fromDomain && [...new Set(r.typings.map(t => t.inputs[domainIndex]))];
+      if (domains && sourceType !== 'domain')
+        check(domains.every(type => elements.has(type) || type === elementOrFixed?.[1]),
+        `Binding domain must be a typed set for ${id}`);
       (r.typeBinding ??= { bodyIndex, variables: [] }).variables.push({
         index: variableIndex, domainIndex, types, list: Boolean(list),
-        elements: sets && sets.map(type => [type, elements.get(type)]),
+        elements: domains && domains.map(type => [type, sourceType === 'domain' ? type : elements.get(type) ?? elementOrFixed?.[1]]),
       });
     }
     for (const r of rules.values()) if (r.typeBinding) {
@@ -676,6 +700,8 @@
       for (const v of r.typeBinding?.variables ?? [])
         check(!(v.types ?? v.elements.map(([, type]) => type)).some(axesOf), `Bound shapes are not declared for ${r.id}`);
     }
+    for (const [type, argument] of predicateViews)
+      check(typeSet.has(type) && typeSet.has(argument) && !axesOf(type) && !axesOf(argument), `Invalid predicate view ${type}`);
     for (const [kind, id, a, b, c, output] of inferenceSpecs) {
       const r = rules.get(id);
       check(r && !r.inference && !r.typeBinding, `Invalid inference rule ${id}`);
@@ -684,6 +710,13 @@
         const domain = typeDomains.get(a);
         check(r.typeReference && domain?.length && domain.every(type => !axesOf(type)), `Invalid inferred name ${id}`);
         r.inference = { kind, domain };
+      } else if (kind === 'infer-predicate') {
+        const name = field(a), argument = field(b), domain = typeDomains.get(c), list = lists.get(r.fields[argument]?.[1]);
+        check(r.kind === 'atom' && r.fields.length === 2 && name >= 0 && argument >= 0 && name !== argument &&
+          nameRuleFor(r.fields[name][1]) && list && domain?.length && domain.every(type => !axesOf(type)) &&
+          r.typings.every(t => t.output === 'Bool'),
+          `Invalid inferred predicate ${id}`);
+        r.inference = { kind, name, argument, domain };
       } else {
         const name = field(a), argument = field(b);
         check(name >= 0 && nameRuleFor(r.fields[name][1]) && argument >= 0 && name !== argument,
@@ -726,6 +759,12 @@
         }
       }
     }
+    for (const [id, name] of callOverloadSpecs) {
+      const r = rules.get(id);
+      check(r?.inference?.kind === 'infer-call' && !r.inference.overloadedNames?.has(name),
+        `Invalid inferred call overload ${id}`);
+      (r.inference.overloadedNames ??= new Set()).add(name);
+    }
     let textIndex;
     if (textIndexSpec) {
       const [id, period] = textIndexSpec, rule = rules.get(id);
@@ -752,6 +791,12 @@
       const r = rules.get(id);
       check(r && ['atom', 'led'].includes(r.kind), `Invalid alias for ${id}`);
       register(r, s);
+    }
+    for (const [id, slot] of bareForms) {
+      const r = rules.get(id);
+      check(r?.kind === 'atom' && r.fields.length === 1 && r.fields[0][0] === slot && !r.bare,
+        `Invalid bare spelling for ${id}`);
+      r.bare = true;
     }
     for (const [outerId, innerId, spelling] of sugars) {
       const outer = rules.get(outerId), inner = rules.get(innerId);
@@ -784,7 +829,7 @@
       path.add(s);
       for (const r of sorts.get(s)) {
         const lead = r.fields[0]?.[1];
-        if (r.kind === 'lift' || r.kind === 'listOne' || r.kind === 'grid' || (r.kind === 'led' && lead !== s)) visit(lead, path);
+        if (r.kind === 'lift' || r.bare || r.kind === 'listOne' || r.kind === 'grid' || (r.kind === 'led' && lead !== s)) visit(lead, path);
         if (r.kind === 'atom') for (const p of r.spellings) if (p[0].startsWith('@'))
           visit(r.fields.find(f => f[0] === p[0].slice(1))[1], path);
       }
@@ -875,7 +920,7 @@
       return terms.join(',');
     }
     function inferTree(tree) {
-      const initial = [], relations = [], names = new Map(), calls = new Map(), shapeChecks = [];
+      const initial = [], relations = [], names = new Map(), calls = new Map(), callableNames = new Set(), shapeChecks = [];
       const omittedList = Symbol(), pendingShape = Symbol(), symbolicCall = 0, declaredCall = 1;
       let complaint, modelEntries = 0;
       const hold = entries => guard((modelEntries += entries) <= limits.memoEntries, 'inference state');
@@ -898,16 +943,19 @@
         relations.push({ label, ids, tuples });
       };
       function freeName(name, domain) {
-        requireType(!calls.has(name), `: ${name} is both a value and a function`);
+        requireType(!callableNames.has(name), `: ${name} is both a value and a function`);
         if (!names.has(name)) names.set(name, variable(domain));
         const id = names.get(name);
         for (const type of initial[id]) if (!domain.includes(type)) initial[id].delete(type);
         return id;
       }
-      function call(name, arity, parameters, returns = parameters) {
+      function call(name, arity, parameters, returns = parameters, options = {}) {
         requireType(!names.has(name), `: ${name} is both a value and a function`);
-        if (!calls.has(name)) calls.set(name, { params: Array.from({ length: arity }, () => variable(parameters)), result: variable(returns) });
-        const signature = calls.get(name);
+        callableNames.add(name);
+        const key = options.predicate ? `predicate:${name}/${arity}` : options.overload ? `${name}/${arity}` : name;
+        if (!calls.has(key)) calls.set(key, { predicate: Boolean(options.predicate),
+          params: Array.from({ length: arity }, () => variable(parameters)), result: variable(returns) });
+        const signature = calls.get(key);
         requireType(signature.params.length === arity, `: incompatible arities for ${name}`);
         for (const slot of signature.params)
           for (const type of initial[slot]) if (!parameters.includes(type)) initial[slot].delete(type);
@@ -961,6 +1009,20 @@
           lists.push(list);
         }
         if (bound !== undefined) {
+          if (meta.kind === 'infer-predicate') {
+            requireType(args.length === 1, `: incompatible arity for bound predicate ${name}`);
+            const candidates = [...initial[bound]].filter(type => predicateViews.has(type) || callableTypes.get(type)?.[1] === 'Bool');
+            requireType(candidates.length, `: bound value ${name} is not a predicate`);
+            const id = variable(['Bool']);
+            const rows = [];
+            for (const type of candidates) for (const actual of initial[args[0].id]) {
+              spend();
+              const parameter = predicateViews.get(type) ?? callableTypes.get(type)[0];
+              if (isSubtype(actual, parameter)) rows.push([type, actual, 'Bool']);
+            }
+            relation(`application of bound predicate ${name}`, [bound, args[0].id, id], rows);
+            return { id, shape: '' };
+          }
           const candidates = [...initial[bound]].filter(type => callableTypes.has(type));
           requireType(candidates.length, `: bound value ${name} is not callable`);
           requireType(args.length === 1, `: incompatible arity for bound ${name}`);
@@ -980,7 +1042,10 @@
           return { id, shape: '' };
         }
         const declared = meta.declared;
-        const fn = call(name, args.length, declared?.parameterDomain ?? meta.domain, declared?.resultDomain ?? meta.domain);
+        const fn = call(name, args.length, declared?.parameterDomain ?? meta.domain,
+          meta.kind === 'infer-predicate' ? ['Bool'] : declared?.resultDomain ?? meta.domain,
+          { overload: meta.kind === 'infer-predicate' || meta.overloadedNames?.has(name),
+            predicate: meta.kind === 'infer-predicate' });
         const mode = declared && variable([symbolicCall, declaredCall]);
         for (const [i, arg] of args.entries()) {
           const pairs = [];
@@ -1167,7 +1232,8 @@
       const get = id => solution[id].values().next().value;
       return { type: get(root.id), dimensions: root.shape ? root.shape.split(',').map(axis => Number(axis) || null) : [],
         names: Object.fromEntries([...names].map(([name, id]) => [name, get(id)])),
-        functions: Object.fromEntries([...calls].map(([name, fn]) => [name, { params: fn.params.map(get), result: get(fn.result) }])) };
+        functions: Object.fromEntries([...calls].filter(([, fn]) => !fn.predicate)
+          .map(([name, fn]) => [name, { params: fn.params.map(get), result: get(fn.result) }])) };
     }
     const unsigned = n => n < 0n ? -2n * n - 1n : 2n * n;
     const signed = index => index % 2n ? -(index + 1n) / 2n : index / 2n;
@@ -1220,18 +1286,27 @@
 
     const mismatch = Symbol();
     const varRx = /^[A-Za-z][A-Za-z0-9]*$/;
-    const nameSuffixRx = /^[A-Za-z0-9]+$/;
-    const scriptedNameRx = /^([A-Za-z][A-Za-z0-9]*)_([A-Za-z0-9]+)$/;
+    const nameSuffixRx = /^-?[A-Za-z0-9]+$/;
+    const plainNameRx = /^[A-Za-z][A-Za-z0-9_]*$/;
+    const scriptedNameRx = /^([A-Za-z][A-Za-z0-9]*(?:~[A-Za-z])?)(?:_(-?[A-Za-z0-9]+))?(?:\^([A-Za-z]+))?$/;
     const numRx = /^[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
-    const shadowable = new Set(sorts.get(roots[0]).flatMap(r => r.fields.length ? [] :
-      r.spellings.flatMap(p => p.length === 1 && varRx.test(p[0]) ? p : [])));
+    const shadowable = new Map(sorts.get(roots[0]).flatMap(r => r.fields.length ? [] :
+      r.spellings.flatMap(p => p.length === 1 && (varRx.test(p[0]) || nameAliases.has(p[0])) ?
+        [[p[0], nameAliases.get(p[0]) ?? p[0]]] : [])));
+    const shadowNames = new Set(shadowable.values());
+    const stylesByToken = new Map([...nameStyles].map(([id, token]) => [token, id]));
+    const compactSubscript = scriptHeads.size &&
+      new RegExp(`\\b([${[...scriptHeads].join('')}])_([A-Za-z])(?=[A-Z\\\\^(]|\\s+[A-Za-z\\\\(])`, 'g');
     function parseTree(input) {
       guard(input.length <= limits.inputChars, 'input characters');
-      const ts = tokens(input, chunk => chunk.replace(/\\(?:,|;|!)\s*d(?=[A-Za-z])/g, () => '\\diff ')
-        .replace(/\\mathrm\s*\{\s*d\s*\}/g, () => '\\diff ')
-        .replace(/\\(dfrac|tfrac|frac)\s*\{\s*d([A-Za-z])\s*\}\s*\{\s*d([A-Za-z])\s*\}/g,
-          (_, head, a, b) => `\\${head}{\\diff ${a}}{\\diff ${b}}`)
-        .replace(/−/g, '-'));
+      const ts = tokens(input, chunk => {
+        const math = chunk.replace(/\\(?:,|;|!)\s*d(?=[A-Za-z])/g, () => '\\diff ')
+          .replace(/\\mathrm\s*\{\s*d\s*\}/g, () => '\\diff ')
+          .replace(/\\(dfrac|tfrac|frac)\s*\{\s*d([A-Za-z])\s*\}\s*\{\s*d([A-Za-z])\s*\}/g,
+            (_, head, a, b) => `\\${head}{\\diff ${a}}{\\diff ${b}}`)
+          .replace(/−/g, '-');
+        return compactSubscript ? math.replace(compactSubscript, '$1_{$2}') : math;
+      });
       guard(ts.length <= limits.tokens, 'input tokens');
       const trailingBreak = ts.at(-1) === '\\\\';
       if (trailingBreak) ts.pop();
@@ -1247,30 +1322,49 @@
         try { return fn(); } catch (e) { pos = start; if (e !== mismatch) throw e; return null; }
       };
       const stopAt = (p, i, outer) => i + 1 < p.length && !p[i + 1].startsWith('@') ? new Set([p[i + 1]]) : outer;
-      function nameSuffix(at) {
-        if (ts[at] !== '_') return null;
-        const group = ts[at + 1] === '{', index = at + (group ? 2 : 1);
+      function nameSuffix(at, marker) {
+        if (ts[at] !== marker) return null;
+        const group = ts[at + 1] === '{';
+        let index = at + (group ? 2 : 1), sign = '';
+        if (ts[index] === '-') sign = ts[index++];
         const label = ts[index];
-        return nameSuffixRx.test(label ?? '') && (!group || ts[index + 1] === '}') ?
-          { label, end: index + (group ? 2 : 1) } : null;
+        return nameSuffixRx.test(sign + (label ?? '')) && (!group || ts[index + 1] === '}') ?
+          { label: sign + label, end: index + (group ? 2 : 1) } : null;
       }
-      const letterNode = r => {
-        const explicit = take('\\mathit');
-        if (explicit) need('{');
-        let value = ts[pos];
-        if (!explicit) value = nameAliases.get(value) ?? value;
-        if (!value || !varRx.test(value)) miss();
-        pos++;
-        if (explicit) {
-          for (;;) {
-            if (take('\\_')) value += '_';
-            else if (nameSuffixRx.test(ts[pos] ?? '')) value += ts[pos++];
-            else break;
+      const letterNode = (r, stop) => {
+        const style = stylesByToken.get(ts[pos]);
+        let value;
+        if (style) {
+          pos++;
+          const grouped = take('{'), letter = ts[pos];
+          if (!/^[A-Za-z]$/.test(letter ?? '')) miss();
+          pos++;
+          if (grouped) need('}');
+          value = `${style}~${letter}`;
+        } else {
+          const explicit = take('\\mathit');
+          if (explicit) need('{');
+          value = (explicit ? undefined : nameAliases.get(ts[pos])) ?? ts[pos];
+          if (!value || !varRx.test(value)) miss();
+          pos++;
+          if (explicit) {
+            for (;;) {
+              if (take('\\_')) value += '_';
+              else if (/^[A-Za-z0-9]+$/.test(ts[pos] ?? '')) value += ts[pos++];
+              else break;
+            }
+            need('}');
           }
-          need('}');
         }
-        const suffix = varRx.test(value) && nameSuffix(pos);
-        if (suffix) { value += '_' + suffix.label; pos = suffix.end; }
+        const simple = style || varRx.test(value);
+        const lower = simple && !stop.has('_') && nameSuffix(pos, '_');
+        if (lower) { value += '_' + lower.label; pos = lower.end; }
+        // A letter superscript before a call is a label, not exponentiation.
+        const upper = simple && stop.has('(') && nameSuffix(pos, '^');
+        if (upper && /^[A-Za-z]+$/.test(upper.label) && ts[upper.end] === '(') {
+          value += '^' + upper.label;
+          pos = upper.end;
+        }
         return node(r, [], value);
       };
       const numberNode = r => {
@@ -1303,6 +1397,8 @@
           if (!t.startsWith('@')) { need(t); continue; }
           const name = t.slice(1), index = r.fields.findIndex(f => f[0] === name), s = r.fields[index][1];
           const last = i === p.length - 1, beforeScope = scoped && i === p.length - 2;
+          const parenthesizedBody = r.typeBinding?.variables.some(v => v.domainIndex === index) &&
+            p[i + 1] === '(' && p[i + 2] === '@' + r.fields[r.typeBinding.bodyIndex][0];
           const min = last ? (scoped || r.prec + (r.kind === 'led' && !r.right ? 1 : 0)) :
             (!beforeScope && p[i + 1].startsWith('@') ? 101 : 0);
           const mark = shadows.length;
@@ -1311,8 +1407,8 @@
             // A bare constant spelling can be shadowed in the body, but not in its own binder's domain.
             if (r.typeBinding?.bodyIndex === index) for (const v of r.typeBinding.variables)
               for (const name of boundNames(values.get(r.fields[v.index][0]), v.list))
-                if (shadowable.has(name) && !shadows.includes(name)) shadows.push(name);
-            value = read(s, min, stopAt(p, i, stop), last ? juxtapose : !beforeScope);
+                if (shadowNames.has(name) && !shadows.includes(name)) shadows.push(name);
+            value = read(s, min, stopAt(p, i, stop), last ? juxtapose : !beforeScope && !parenthesizedBody);
           } finally { shadows.length = mark; }
           if (values.has(name) && JSON.stringify(shape(value)) !== JSON.stringify(shape(values.get(name)))) miss();
           values.set(name, value);
@@ -1357,11 +1453,12 @@
           return node(r, cells, '', rows, cols);
         }
         // A simple name with a label is a variable, even when its bare base is a constant.
-        const base = ts[pos], labeled = varRx.test(nameAliases.get(base) ?? base ?? '') && nameSuffix(pos + 1);
+        const base = ts[pos], labeled = varRx.test(nameAliases.get(base) ?? base ?? '') && nameSuffix(pos + 1, '_');
         // Try distinctive heads before patterns starting with another type.
         for (const cold of [false, true]) for (const r of [...rs, ...(views.get(s) ?? [])]) if (r.kind === 'atom' || !cold && r.kind === 'led') for (const p of r.spellings) {
           if (p[0].startsWith('@') !== cold || (!cold && ts[pos] !== p[0])) continue;
-          if (p.length === 1 && (labeled || s === roots[0] && shadows.includes(base))) continue;
+          if (cold && !juxtapose && p[1] === '(' && stop.has('(')) continue;
+          if (p.length === 1 && (labeled || s === roots[0] && shadows.includes(shadowable.get(p[0])))) continue;
           const t = attempt(() => pattern(r, p, stop, juxtapose));
           if (t) return t;
         }
@@ -1371,7 +1468,7 @@
         }
         for (const r of rs) {
           const t = attempt(() => {
-            if (r.kind === 'name') return letterNode(r);
+            if (r.kind === 'name') return letterNode(r, stop);
             if (r.kind === 'number') return numberNode(r);
             if (r.kind === 'text' && ts[pos]?.startsWith(textToken)) return node(r, [], ts[pos++].slice(textToken.length));
             if (r.kind === 'lift') return node(r, [read(r.fields[0][1], 0, stop, juxtapose)]);
@@ -1381,6 +1478,10 @@
             }
             miss();
           });
+          if (t) return t;
+        }
+        for (const r of rs) if (r.bare) {
+          const t = attempt(() => ({ ...node(r, [read(r.fields[0][1], 0, stop, juxtapose)]), bare: true }));
           if (t) return t;
         }
         miss();
@@ -1418,10 +1519,13 @@
           return t;
         } finally { depth--; }
       }
+      let bareRoot;
       for (const s of trailingBreak ? [roots[1]] : [...roots].reverse()) {
         const t = attempt(() => { const t = read(s, 0, empty); if (pos !== ts.length || !rootSyntax(t.r)) miss(); return t; });
-        if (t) return t;
+        if (t?.bare && s === roots[1] && !trailingBreak) { bareRoot = t; pos = 0; }
+        else if (t) return t;
       }
+      if (bareRoot) return bareRoot;
       const unexpected = ts[furthest];
       syntaxError(`Unexpected token ${furthest + 1}: ${unexpected?.startsWith(textToken) ? 'text' : unexpected ?? 'end of input'}`);
     }
@@ -1501,8 +1605,13 @@
       const { r, children, value } = t;
       if (r.kind === 'name') {
         const labeled = scriptedNameRx.exec(value);
-        if (labeled) return `${nameTex.get(labeled[1]) ?? `\\mathit{${labeled[1]}}`}_{${labeled[2]}}`;
-        return nameTex.has(value) ? nameTex.get(value) + ' ' : `\\mathit{${value.replaceAll('_', '\\_')}}`;
+        if (labeled) {
+          const [, label, lower, upper] = labeled, [style, glyph] = label.split('~');
+          const base = glyph ? `${nameStyles.get(style)}{${glyph}}` :
+            nameTex.has(label) ? nameTex.get(label) + ' ' : `\\mathit{${label}}`;
+          return `${base}${lower ? `_{${lower}}` : ''}${upper ? `^{${upper}}` : ''}`;
+        }
+        return `\\mathit{${value.replaceAll('_', '\\_')}}`;
       }
       if (r.kind === 'number') return renderNumber(t, display);
       if (r.kind === 'text') return [...value].map(c => {
@@ -1556,12 +1665,13 @@
     function createIndexes() {
       const families = new Map(), layouts = new Map(), tags = new Map();
       const badStructure = Symbol();
-      const alphabet = new Map([['name', letter + digit + '_'], ['number', digit + '.e-']]);
+      const nameTail = letter + digit + '_';
+      const alphabet = new Map([['name', nameTail + '-^~'], ['number', digit + '.e-']]);
       const textBits = (textRadix - 1n).toString(2).length;
       const widthOf = length => Math.max(1, Math.ceil(Math.log2(length)));
       const bounded = depth => guard(depth <= limits.depth, 'numbering nesting');
       const ordinary = r => rootSyntax(r) && r !== textIndex?.rule;
-      const nameTail = alphabet.get('name'), firstRadix = BigInt(letter.length), tailRadix = BigInt(nameTail.length);
+      const firstRadix = BigInt(letter.length), tailRadix = BigInt(nameTail.length);
       const nameWitness = sortTypes.get(roots[0]);
       const naturalSpelling = /^(?:0|[1-9][0-9]*)$/;
       const naturals = new Map();
@@ -1639,6 +1749,7 @@
         return first + tail.reverse().join('');
       }
       function nameIndex(name) {
+        if (!plainNameRx.test(name)) return null;
         let tail = 0n;
         for (let i = 1; i < name.length; i++) {
           spend();
@@ -1690,7 +1801,8 @@
         if (!family) return false;
         if (family.leaves.has(t.r)) return true;
         const slot = branchOf(t, family);
-        return !!slot && (!!slot.name || t.children.every((child, i) => i === slot.literalSlot || inFamily(child)));
+        return !!slot && (slot.name ? plainNameRx.test(t.children[0].value) :
+          t.children.every((child, i) => i === slot.literalSlot || inFamily(child)));
       }
       function writeTree(tree) {
         const bits = ['1'];
@@ -1757,8 +1869,13 @@
               chars.push(table ? table[value] : textChar(value));
             }
             const value = chars.join('');
-            expect(r.kind === 'text' || (r.kind === 'name' ? /^[A-Za-z][A-Za-z0-9_]*$/ :
-              /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:e(?:0|-?[1-9][0-9]*))?$/).test(value));
+            if (r.kind === 'name') {
+              const styled = scriptedNameRx.exec(value);
+              expect(plainNameRx.test(value) || styled &&
+                (!styled[1].includes('~') || nameStyles.has(styled[1].split('~')[0])));
+            } else if (r.kind === 'number') {
+              expect(/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:e(?:0|-?[1-9][0-9]*))?$/.test(value));
+            }
             return node(r, [], value);
           }
           if (r.kind === 'grid') {

@@ -4,7 +4,10 @@ index-text	text	1025
 # rule	id	sort	weight	layout	slots	input pattern	optional output template
 # call	id	sort	weight	TeX head	slots
 # alias	id	input pattern
+# bare	id	slot	(accept one child without the surrounding notation)
 # name	identifier	TeX command
+# name-style	identifier	TeX command for a styled letter
+# script-head	letter that takes a single TeX token as its compact subscript
 # fence	id	slot	scope:min[:binding] | separator token
 # type-sort	sort	type
 # typing	rule	output type	child types in slot order
@@ -14,12 +17,15 @@ index-text	text	1025
 # type-shape	rule	result axes or grid:join	slot axes separated by ;	optional compatibility constraints
 # Axes: - has no dimensions, ? is unknown, a repeated name must match exactly.
 # Output sum(a,b) adds known axis sizes (or yields unknown).
-# type-binding	rule	variable-slot	domain-slot|-	body-slot	element|fixed:TYPE|inferred:DOMAIN
+# type-binding	rule	variable-slot	domain-slot|-	body-slot	domain|element|element-or-fixed:TYPE|fixed:TYPE|inferred:DOMAIN
 # A variable slot holds a name or a list of names. All names in a rule must differ.
 # type-reference	rule	identifier-slot
 # Inference analysis: domain order defines the deterministic witness preference.
 # infer-name	reference rule	type domain
 # infer-call	call rule	function name slot	argument list slot	type domain	optional result transform
+# infer-call-overload	call rule	name whose arities have independent signatures
+# infer-predicate	call rule	predicate name slot	argument list slot	parameter domain
+# type-predicate-view	value type	argument type for its unary Bool view
 # infer-declaration	rule	function name slot	input set slot	output set slot
 # scope groups a value below min; a trailing scoped slot gives its rule the
 # specified visual binding, or min - 1. A separator only fences exposed tokens.
@@ -47,6 +53,8 @@ type-sort	SchemaTerm	SchemaArgument
 type-sort	SchemaArgs	SchemaArguments
 type-sort	SchemaPredicate	Bool
 type-sort	SchemaCondition	SchemaSideCondition
+type-sort	Predicate	Bool
+type-sort	Action	ActionValue
 type-sub	Nat	Int
 type-sub	Int	Rat
 type-sub	Rat	Real
@@ -57,15 +65,17 @@ type-domain	Numeric	Nat,Int,Rat,Real,ExtReal,Complex
 type-domain	Ordered	Nat,Int,Rat,Real,ExtReal
 type-domain	Integral	Nat,Int
 type-domain	Continuous	Real,Complex
-type-domain	Element	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text
-type-domain	SetElement	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text
+type-domain	Element	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text,SetObject
+type-domain	SetElement	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text,SetObject
 type-domain	Equality	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text,Set<Nat>,Set<Int>,Set<Rat>,Set<Real>,Set<ExtReal>,Set<Complex>,Set<Bool>,Set<Text>
-type-domain	Value	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text,Set<Nat>,Set<Int>,Set<Rat>,Set<Real>,Set<ExtReal>,Set<Complex>,Set<Bool>,Set<Text>,Vector<Nat>,Vector<Int>,Vector<Rat>,Vector<Real>,Vector<ExtReal>,Vector<Complex>,Matrix<Nat>,Matrix<Int>,Matrix<Rat>,Matrix<Real>,Matrix<ExtReal>,Matrix<Complex>,Distribution<Nat>,Distribution<Int>,Distribution<Rat>,Distribution<Real>,Distribution<ExtReal>,Distribution<Complex>,Distribution<Bool>
+type-domain	Value	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text,SetObject,Set<Nat>,Set<Int>,Set<Rat>,Set<Real>,Set<ExtReal>,Set<Complex>,Set<Bool>,Set<Text>,Set<SetObject>,Vector<Nat>,Vector<Int>,Vector<Rat>,Vector<Real>,Vector<ExtReal>,Vector<Complex>,Matrix<Nat>,Matrix<Int>,Matrix<Rat>,Matrix<Real>,Matrix<ExtReal>,Matrix<Complex>,Distribution<Nat>,Distribution<Int>,Distribution<Rat>,Distribution<Real>,Distribution<ExtReal>,Distribution<Complex>,Distribution<Bool>
 type-domain	Indexable	Vector<Nat>,Vector<Int>,Vector<Rat>,Vector<Real>,Vector<ExtReal>,Vector<Complex>,Matrix<Nat>,Matrix<Int>,Matrix<Rat>,Matrix<Real>,Matrix<ExtReal>,Matrix<Complex>
 # SetObject is a set-theoretic object, not a homogeneous Set<T> or a scalar.
-type-domain	FreeValue	Real,Int,Nat,Rat,Complex,ExtReal,Bool,Text,Set<Real>,Set<Int>,Set<Nat>,Set<Rat>,Set<Complex>,Set<ExtReal>,Set<Bool>,Set<Text>,SetObject
+type-domain	FreeValue	Real,Int,Nat,Rat,Complex,ExtReal,Bool,Text,Set<Real>,Set<Int>,Set<Nat>,Set<Rat>,Set<Complex>,Set<ExtReal>,Set<Bool>,Set<Text>,SetObject,Set<SetObject>
 type-domain	FunctionEndpoint	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text
+type-domain	Proposition	Bool,SetObject
 type-callable	Function
+type-predicate-view	SetObject	SetObject
 type-axes	Grid	2
 type-axes	Matrix	2
 type-axes	Vector	1
@@ -85,8 +95,8 @@ rule	pi	Expr	1	atom	-	\pi
 alias	pi	π
 rule	e	Expr	1	atom	-	\mathrm{e}
 alias	e	e
-rule	phi	Expr	1	atom	-	\varphi
-alias	phi	\phi
+rule	phi	Expr	1	atom	-	\phi
+alias	phi	\varphi
 alias	phi	φ
 alias	phi	ϕ
 rule	euler_gamma	Expr	1	atom	-	\gamma
@@ -443,14 +453,23 @@ rule	exists	Stmt	2	atom	var:Name,body:Stmt	\exists @var\colon {@body}
 alias	exists	\exists @var:@body
 alias	exists	\exists @var,@body
 alias	exists	\exists @var @body
+rule	exists_unique	Stmt	2	atom	var:Name,body:Stmt	\exists! @var\colon {@body}
+alias	exists_unique	\exists! @var:@body
+alias	exists_unique	\exists! @var @body
 rule	forall_in	Stmt	2	atom	var:Name,domain:Expr,body:Stmt	\forall @var\in @domain\colon {@body}
 alias	forall_in	\forall @var\in @domain:@body
 alias	forall_in	\forall @var\in @domain,@body
+alias	forall_in	\forall @var\in @domain(@body)
 alias	forall_in	\forall @var\in @domain @body
 rule	exists_in	Stmt	2	atom	var:Name,domain:Expr,body:Stmt	\exists @var\in @domain\colon {@body}
 alias	exists_in	\exists @var\in @domain:@body
 alias	exists_in	\exists @var\in @domain,@body
+alias	exists_in	\exists @var\in @domain(@body)
 alias	exists_in	\exists @var\in @domain @body
+rule	forall_subset	Stmt	2	atom	var:Name,domain:Expr,body:Stmt	\forall @var\subseteq @domain\colon {@body}
+alias	forall_subset	\forall @var\subseteq @domain:@body
+alias	forall_subset	\forall @var\subseteq @domain(@body)
+alias	forall_subset	\forall @var\subseteq @domain @body
 
 # Schematic syntax: preserve omitted binders/arguments and the FV annotation.
 rule	forall_range	Stmt	2	atom	first:Name,last:Name,body:Stmt	\forall @first\cdots\forall @last\colon {@body}
@@ -465,6 +484,48 @@ rule	schema_predicate	SchemaPredicate	2	atom	name:SchemaName,args:SchemaArgs	@na
 rule	schema_statement	Stmt	1	lift	value:SchemaPredicate	-
 rule	schema_not_free	SchemaCondition	1	atom	var:Name,formula:SchemaName	@var\notin\operatorname{FV}(@formula)
 rule	schema_qualified	Stmt	1	led:1	statement:Stmt,condition:SchemaCondition	@statement\qquad (@condition)
+
+# Modal, temporal and indexed statements
+rule	predicate_call	Predicate	2	atom	f:Name,args:Args	@f(@args)
+rule	predicate_statement	Stmt	1	atom	value:Predicate	\mathrel{@value}
+bare	predicate_statement	value
+rule	proposition_variable	Stmt	1	atom	value:Name	\mathord{@value}
+bare	proposition_variable	value
+rule	action_from_predicate	Action	1	lift	value:Predicate	-
+rule	announcement_action	Action	2	atom	value:Predicate	!@value
+rule	dynamic_box	Stmt	2	atom:8	action:Action,body:Stmt	[@action]{@body}
+alias	dynamic_box	[@action]@body
+rule	dynamic_diamond	Stmt	2	atom:8	action:Action,body:Stmt	\langle @action\rangle {@body}
+alias	dynamic_diamond	\langle @action\rangle @body
+rule	fixedpoint_mu	Stmt	2	atom	var:Name,body:Stmt	\mu @var\colon {@body}
+alias	fixedpoint_mu	\mu @var:@body
+alias	fixedpoint_mu	\mu @var(@body)
+rule	fixedpoint_nu	Stmt	2	atom	var:Name,body:Stmt	\nu @var\colon {@body}
+alias	fixedpoint_nu	\nu @var:@body
+alias	fixedpoint_nu	\nu @var(@body)
+rule	knowledge	Stmt	2	atom:8	group:Expr,body:Stmt	K_{@group}{@body}
+alias	knowledge	K_{@group}@body
+alias	knowledge	K_@group@body
+rule	common_knowledge	Stmt	2	atom:8	group:Expr,body:Stmt	C_{@group}(@body)
+alias	common_knowledge	C_{@group}@body
+rule	obligation	Stmt	2	atom:8	group:Expr,agent:Expr,body:Stmt	O_{@group}^{@agent}{@body}
+alias	obligation	O_{@group}^{@agent}@body
+alias	obligation	O_{@group}^@agent@body
+rule	prohibition	Stmt	2	atom:8	group:Expr,agent:Expr,body:Stmt	F_{@group}^{@agent}{@body}
+alias	prohibition	F_{@group}^{@agent}@body
+alias	prohibition	F_{@group}^@agent@body
+rule	eventually	Stmt	2	atom:8	body:Stmt	\Diamond{@body}
+alias	eventually	\Diamond(@body)
+alias	eventually	\Diamond @body
+rule	bounded_eventually	Stmt	2	atom:8	lo:Expr,hi:Expr,body:Stmt	\Diamond_{[@lo,@hi]}{@body}
+alias	bounded_eventually	\Diamond_{[@lo,@hi]}@body
+rule	bigwedge_in	Stmt	2	atom:8	index:Name,domain:Expr,body:Stmt	\bigwedge_{@index\in @domain}{@body}
+alias	bigwedge_in	\bigwedge_{@index\in @domain}@body
+rule	satisfaction	Stmt	1	led:10	world:Expr,body:Stmt	@world\models @body
+rule	statement_definition	Stmt	1	led:2	left:Name,right:Stmt	@left\mathrel{\equiv}{@right}
+alias	statement_definition	@left\equiv @right
+rule	probability_measure	Expr	2	atom	strategy:Names,agent:Name,time:Name,world:Name,event:Stmt	\Pr^{@strategy}_{@agent,@time,@world}(@event)
+alias	probability_measure	Pr^{@strategy}_{@agent,@time,@world}(@event)
 
 rule	system_items	Statements	1	list	item:Stmt	\\
 rule	system	Stmt	2	atom	rows:Statements	\left\{\begin{aligned}@rows\end{aligned}\right.
@@ -604,6 +665,7 @@ typing	arguments	Args<$a>	$a	Value($a)
 typing	arguments.more	Args<join($a,$b)>	$a,Args<$b>	Value($a),Value($b),comparable($a,$b)
 typing	user_call	$a	Identifier,Args<$a>	Value($a)
 infer-call	user_call	f	args	FreeValue
+infer-call-overload	user_call	out
 type-shape	arguments	m,n	m,n
 type-shape	arguments	n	n
 type-shape	arguments.more	m,n	m,n;m,n
@@ -629,6 +691,7 @@ typing	real_space	Set<Tuple<Tuple<Real,Real>,Real>>	-
 typing	reals	Set<Real>	-
 typing	complex	Set<Complex>	-
 typing	union	Set<join($a,$b)>	Set<$a>,Set<$b>	SetElement($a),SetElement($b),comparable($a,$b)
+typing	union	SetObject	SetObject,SetObject
 typing	intersection	Set<join($a,$b)>	Set<$a>,Set<$b>	SetElement($a),SetElement($b),comparable($a,$b)
 typing	setminus	Set<join($a,$b)>	Set<$a>,Set<$b>	SetElement($a),SetElement($b),comparable($a,$b)
 typing	cartesian	Set<Tuple<$a,$b>>	Set<$a>,Set<$b>	SetElement($a),SetElement($b)
@@ -642,6 +705,8 @@ typing	member	Bool	SetObject,SetObject
 typing	not_member	Bool	SetObject,SetObject
 typing	subset	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
 typing	subseteq	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
+typing	subset	Bool	SetObject,SetObject
+typing	subseteq	Bool	SetObject,SetObject
 typing	supset	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($b,$a)
 typing	supseteq	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($b,$a)
 typing	tuple	Tuple<$a,Args<$b>>	$a,Args<$b>	Value($a),Value($b)
@@ -681,8 +746,13 @@ typing	forall_in	Bool	Identifier,Set<$a>,Bool	SetElement($a)
 typing	exists_in	Bool	Identifier,Set<$a>,Bool	SetElement($a)
 typing	forall_in	Bool	Identifier,Set<Function<$a,$b>>,Bool	FunctionEndpoint($a),FunctionEndpoint($b)
 typing	exists_in	Bool	Identifier,Set<Function<$a,$b>>,Bool	FunctionEndpoint($a),FunctionEndpoint($b)
-type-binding	forall_in	var	domain	body	element
-type-binding	exists_in	var	domain	body	element
+typing	forall_in	Bool	Identifier,SetObject,Bool
+typing	exists_in	Bool	Identifier,SetObject,Bool
+type-binding	forall_in	var	domain	body	element-or-fixed:SetObject
+type-binding	exists_in	var	domain	body	element-or-fixed:SetObject
+typing	forall_subset	Bool	Identifier,SetObject,Bool
+typing	forall_subset	Bool	Identifier,Set<$a>,Bool	SetElement($a)
+type-binding	forall_subset	var	domain	body	domain
 typing	binding_names	Identifiers	Identifier
 typing	binding_names.more	Identifiers	Identifier,Identifiers
 typing	forall_many	Bool	Identifier,Identifiers,Bool
@@ -702,6 +772,39 @@ type-binding	exists_many_in	more	domain	body	element
 typing	forall_range	Bool	Identifier,Identifier,Bool
 type-binding	forall_range	first	-	body	inferred:FreeValue
 type-binding	forall_range	last	-	body	inferred:FreeValue
+
+typing	exists_unique	Bool	Identifier,Bool
+type-binding	exists_unique	var	-	body	inferred:FreeValue
+typing	proposition_variable	Bool	Identifier
+type-reference	proposition_variable	value
+infer-name	proposition_variable	Proposition
+typing	predicate_call	Bool	Identifier,Args<$a>	Value($a)
+infer-predicate	predicate_call	f	args	FreeValue
+typing	predicate_statement	Bool	Bool
+typing	action_from_predicate	ActionValue	Bool
+typing	announcement_action	ActionValue	Bool
+typing	dynamic_box	Bool	ActionValue,Bool
+typing	dynamic_diamond	Bool	ActionValue,Bool
+typing	dynamic_diamond	Bool	ActionValue,SetObject
+typing	fixedpoint_mu	Bool	Identifier,Bool
+type-binding	fixedpoint_mu	var	-	body	fixed:Bool
+typing	fixedpoint_nu	Bool	Identifier,Bool
+type-binding	fixedpoint_nu	var	-	body	fixed:Bool
+typing	knowledge	Bool	$a,Bool	Value($a)
+typing	common_knowledge	Bool	Set<$a>,Bool	SetElement($a)
+typing	common_knowledge	Bool	SetObject,Bool
+typing	obligation	Bool	Set<$a>,$b,Bool	SetElement($a),SetElement($b),subtype($b,$a)
+typing	obligation	Bool	SetObject,SetObject,Bool
+typing	prohibition	Bool	Set<$a>,$b,Bool	SetElement($a),SetElement($b),subtype($b,$a)
+typing	prohibition	Bool	SetObject,SetObject,Bool
+typing	eventually	Bool	Bool
+typing	bounded_eventually	Bool	$a,$b,Bool	Ordered($a),Ordered($b)
+typing	bigwedge_in	Bool	Identifier,Set<$a>,Bool	SetElement($a)
+typing	bigwedge_in	Bool	Identifier,SetObject,Bool
+type-binding	bigwedge_in	index	domain	body	element-or-fixed:SetObject
+typing	satisfaction	Bool	SetObject,Bool
+typing	statement_definition	Bool	Identifier,Bool
+typing	probability_measure	Real	Identifiers,Identifier,Identifier,Identifier,Bool
 
 typing	schema_phi	PredicateSymbol	-
 typing	schema_argument	SchemaArgument	SetObject
@@ -890,17 +993,32 @@ fence	forall	body	scope:8:0
 fence	exists	body	scope:8:0
 fence	forall_in	body	scope:8:0
 fence	exists_in	body	scope:8:0
+fence	forall_subset	body	scope:8:0
 fence	forall_many	body	scope:8:0
 fence	exists_many	body	scope:8:0
 fence	forall_many_in	body	scope:8:0
 fence	exists_many_in	body	scope:8:0
 fence	forall_range	body	scope:8:0
+fence	exists_unique	body	scope:8:0
+fence	dynamic_box	body	scope:8:0
+fence	dynamic_diamond	body	scope:8:0
+fence	fixedpoint_mu	body	scope:8:0
+fence	fixedpoint_nu	body	scope:8:0
+fence	knowledge	body	scope:8:0
+fence	common_knowledge	body	scope:8:0
+fence	obligation	body	scope:8:0
+fence	prohibition	body	scope:8:0
+fence	eventually	body	scope:8:0
+fence	bounded_eventually	body	scope:8:0
+fence	bigwedge_in	body	scope:8:0
 
 name	alpha	\alpha
 name	beta	\beta
 name	delta	\delta
 name	epsilon	\epsilon
 name	varepsilon	\varepsilon
+name	varphi	\varphi
+name	psi	\psi
 name	eta	\eta
 name	theta	\theta
 name	vartheta	\vartheta
@@ -929,3 +1047,9 @@ name	Upsilon	\Upsilon
 name	Phi	\Phi
 name	Psi	\Psi
 name	Omega	\Omega
+name-style	fraktur	\mathfrak
+name-style	mathcal	\mathcal
+script-head	K
+script-head	C
+script-head	O
+script-head	F
