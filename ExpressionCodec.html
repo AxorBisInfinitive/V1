@@ -202,7 +202,7 @@
     <div class="touch-surface" aria-hidden="true"></div>
     <div class="plane" id="plane">
       <form class="entry" id="entry">
-        <input class="integer" id="integer" type="text" aria-label="&#25972;&#25968;&#12289;&#34920;&#36798;&#24335;&#25110;&#26041;&#31243;"
+        <input class="integer" id="integer" type="text" aria-label="&#25972;&#25968;&#12289;&#34920;&#36798;&#24335;&#25110;&#38472;&#36848;"
                autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
         <span class="caret-mirror" id="caret-mirror" aria-hidden="true"></span>
         <span class="caret" id="caret" aria-hidden="true" hidden>_</span>
@@ -215,8 +215,8 @@
             aria-label="&#35299;&#30721;&#32467;&#26524;&#20351;&#29992;&#21313;&#20845;&#36827;&#21046;"
             title="&#35299;&#30721;&#32467;&#26524;&#20351;&#29992;&#21313;&#20845;&#36827;&#21046;">0x</button>
     <button class="formula-action mode-toggle" id="equation-output" type="button" aria-pressed="false"
-            aria-label="&#25972;&#25968;&#32534;&#30721;&#20026;&#26041;&#31243;"
-            title="&#25972;&#25968;&#32534;&#30721;&#20026;&#26041;&#31243;">=</button>
+            aria-label="&#25972;&#25968;&#32534;&#30721;&#20026;&#38472;&#36848;"
+            title="&#25972;&#25968;&#32534;&#30721;&#20026;&#38472;&#36848;">&#8866;</button>
     <button class="formula-action" id="open-grammar" type="button" hidden
             aria-label="&#36873;&#25321;&#25991;&#27861;&#25991;&#20214;" title="&#36873;&#25321;&#25991;&#27861;&#25991;&#20214;">
       <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none"
@@ -1279,13 +1279,16 @@
           }
         }
         if (decoding) {
-          self.postMessage({ integer: codec.decodeTree(parseFormula(text)).toString() });
+          const tree = parseFormula(text);
+          self.postMessage({ integer: codec.decodeTree(tree).toString(), numbering: 'expressioncodec-v1',
+            statement: tree.rule.sort === Q });
         } else {
           const [, sign, digits] = numeric;
           const magnitude = BigInt(digits);
           const tree = codec.encodeTree(sign === '-' ? -magnitude : magnitude, equation ? Q : E);
           const latex = canonicalTex(tree);
-          self.postMessage({ latex, display: latex.includes(R`\sqrt[`) ? displayTex(tree) : latex });
+          self.postMessage({ latex, display: latex.includes(R`\sqrt[`) ? displayTex(tree) : latex,
+            numbering: 'expressioncodec-v1', statement: equation });
         }
       } catch (error) {
         self.postMessage({ error: error.message, decoding });
@@ -1293,6 +1296,7 @@
     };
   </script>
 
+  <script src="ExpressionCodec.v2.js"></script>
   <script>
     const mathJaxReady = new Promise((resolve, reject) => {
       globalThis.MathJax = {
@@ -1338,8 +1342,18 @@
     const download = document.querySelector('#download');
     const copyTitle = copyLatex.title;
     const downloadTitle = download.title;
-    const workerSource = new Blob([document.querySelector('#codec').textContent], { type: 'text/javascript' });
-    const grammarName = 'ExpressionCodec.grammar.txt';
+    const legacySource = document.querySelector('#codec').textContent;
+    const grammarMode = new URLSearchParams(location.search).get('grammar');
+    const legacyRequested = grammarMode === 'v1';
+    const grammarName = legacyRequested ? 'ExpressionCodec.v1.grammar.txt' :
+      grammarMode === 'v2-base' ? 'ExpressionCodec.v2.base.grammar.txt' : 'ExpressionCodec.grammar.txt';
+    function describeMode(legacy) {
+      const label = legacy ? '\u6574\u6570\u7f16\u7801\u4e3a\u65b9\u7a0b' : '\u6574\u6570\u7f16\u7801\u4e3a\u9648\u8ff0';
+      equationToggle.textContent = legacy ? '=' : '\u22a2';
+      equationToggle.title = label;
+      equationToggle.setAttribute('aria-label', label);
+    }
+    describeMode(legacyRequested);
     const localPage = location.protocol === 'file:';
     let selectedGrammar, grammarRequest;
     let inputLength = 0, inputRevision = 0;
@@ -1780,15 +1794,22 @@
       return ~crc >>> 0;
     }
 
-    function addLatexMetadata(png, latex) {
-      const text = new TextEncoder().encode(`${pngLatexKeyword}\0\0\0\0${latex}`);
+    function pngTextChunk(keyword, value) {
+      const text = new TextEncoder().encode(`${keyword}\0\0\0\0${value}`);
       const chunk = new Uint8Array(text.length + 12);
       const fields = new DataView(chunk.buffer);
       fields.setUint32(0, text.length);
       chunk.set([105, 84, 88, 116], 4); // PNG iTXt
       chunk.set(text, 8);
       fields.setUint32(chunk.length - 4, pngCrc(chunk.subarray(4, -4)));
-      return new Blob([png.slice(0, pngHeaderEnd), chunk, png.slice(pngHeaderEnd)], { type: 'image/png' });
+      return chunk;
+    }
+
+    function addLatexMetadata(png, latex, numbering, statement) {
+      const chunks = [pngTextChunk(pngLatexKeyword, latex)];
+      if (numbering) chunks.push(pngTextChunk('ExpressionCodec\0',
+        JSON.stringify({ numbering, space: statement ? (numbering === 'expressioncodec-v1' ? 'equation' : 'statement') : 'expression' })));
+      return new Blob([png.slice(0, pngHeaderEnd), ...chunks, png.slice(pngHeaderEnd)], { type: 'image/png' });
     }
 
     async function readPngLatexChunk(png, offset, next) {
@@ -1857,12 +1878,12 @@
       input.focus({ preventScroll: true });
     });
 
-    async function makeFormulaPng({ svg, latex }) {
+    async function makeFormulaPng({ svg, latex, numbering, statement }) {
       const bounds = svg.getBoundingClientRect();
       // Keep the PNG at its original 34px baseline, independent of the view.
       const exportScale = 34 / parseFloat(getComputedStyle(expression).fontSize);
-      const width = bounds.width * exportScale, height = bounds.height * exportScale;
-      if (!width || !height) throw new Error('Empty formula image');
+      const width = Math.max(1, bounds.width * exportScale), height = Math.max(1, bounds.height * exportScale);
+      if (!Number.isFinite(width) || !Number.isFinite(height)) throw new Error('Invalid formula image bounds');
       const padding = 16;
       const frameWidth = width + 2 * padding, frameHeight = height + 2 * padding;
       const density = Math.min(3, 16384 / Math.max(frameWidth, frameHeight),
@@ -1893,7 +1914,7 @@
 
       const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
       if (!png) throw new Error('PNG encoding failed');
-      return addLatexMetadata(png, latex);
+      return addLatexMetadata(png, latex, numbering, statement);
     }
 
     download.addEventListener('click', async () => {
@@ -1955,15 +1976,15 @@
       return svg;
     }
 
-    function displayResult(content, latex, integer) {
+    function displayResult(content, latex, integer, numbering, statement) {
       expression.removeAttribute('title');
       expression.replaceChildren(content);
       const svg = expression.querySelector('svg');
-      setDisplayedFormula({ svg, latex, integer });
+      setDisplayedFormula({ svg, latex, integer, numbering, statement });
       fitViewBounds();
     }
 
-    function renderInteger(integer) {
+    function renderInteger(integer, numbering, statement) {
       const negative = integer.startsWith('-');
       const magnitude = negative ? integer.slice(1) : integer;
       const text = hexOutput ? `${negative ? '-' : ''}0x${BigInt(magnitude).toString(16)}` : integer;
@@ -1974,13 +1995,14 @@
         console.warn(error);
         content = text;
       }
-      displayResult(content, text, integer);
+      displayResult(content, text, integer, numbering, statement);
     }
 
     hexToggle.addEventListener('click', () => {
       hexOutput = !hexOutput;
       hexToggle.setAttribute('aria-pressed', String(hexOutput));
-      if (displayedFormula?.integer !== undefined) renderInteger(displayedFormula.integer);
+      if (displayedFormula?.integer !== undefined)
+        renderInteger(displayedFormula.integer, displayedFormula.numbering, displayedFormula.statement);
     });
 
     equationToggle.addEventListener('click', () => {
@@ -1988,7 +2010,7 @@
       equationToggle.setAttribute('aria-pressed', String(equationOutput));
     });
 
-    async function renderFormula({ latex, display }, revision) {
+    async function renderFormula({ latex, display, numbering, statement }, revision) {
       let content;
       try {
         const mathJax = await mathJaxReady;
@@ -2003,7 +2025,7 @@
         content = latex;
       }
       if (revision !== submission) return;
-      displayResult(content, latex);
+      displayResult(content, latex, undefined, numbering, statement);
       setPending(false);
     }
 
@@ -2070,8 +2092,13 @@
       clearResult();
     });
 
-    function startWorker() {
-      const url = URL.createObjectURL(workerSource);
+    function startWorker(grammar) {
+      const header = grammar.split(/\r?\n/).map(line => line.trim()).find(line => line && !line.startsWith('#'));
+      const legacy = header === 'grammar\t1';
+      if (legacy && !legacyRequested && !selectedGrammar) throw new Error('v1 requires explicit selection');
+      describeMode(legacy);
+      const source = legacy ? legacySource : globalThis.ExpressionCodecV2.workerSource();
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
       let current;
       try {
         current = new Worker(url);
@@ -2092,7 +2119,7 @@
           return;
         }
         if (data.integer !== undefined) {
-          renderInteger(data.integer);
+          renderInteger(data.integer, data.numbering, data.statement);
           setPending(false);
         } else {
           renderFormula(data, submission);
@@ -2131,7 +2158,7 @@
       }
       if (revision !== submission) return;
       try {
-        worker ??= startWorker();
+        worker ??= startWorker(grammar);
         calculating = true;
         worker.postMessage({ text, equation, grammar });
       } catch (error) {

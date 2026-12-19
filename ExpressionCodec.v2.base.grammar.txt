@@ -1,0 +1,377 @@
+grammar	2
+numbering	expressioncodec-v2
+roots	Expr	Stmt
+# rule	id	sort	weight	layout	slots	input pattern	optional output template
+# call	id	sort	weight	TeX head	slots
+# alias	id	input pattern
+# name	identifier	TeX command
+
+# Literals and operators
+rule	identifier	Name	1	name	-	-
+rule	number	Expr	1	number	-	-
+rule	symbol	Expr	1	lift	value:Name	-
+rule	pi	Expr	1	atom	-	\pi
+alias	pi	π
+rule	e	Expr	1	atom	-	e
+rule	phi	Expr	1	atom	-	\varphi
+alias	phi	\phi
+alias	phi	φ
+alias	phi	ϕ
+rule	euler_gamma	Expr	1	atom	-	\gamma
+alias	euler_gamma	γ
+rule	catalan	Expr	1	atom	-	G
+rule	infinity	Expr	1	atom	-	\infty
+alias	infinity	∞
+rule	imaginary	Expr	1	atom	-	\mathrm{i}
+rule	add	Expr	1	led:20	a:Expr,b:Expr	@a+@b
+rule	sub	Expr	1	led:20	a:Expr,b:Expr	@a-@b
+rule	mul	Expr	1	led:30	a:Expr,b:Expr	@a\cdot @b
+alias	mul	@a\times @b
+alias	mul	@a*@b
+implicit	mul
+rule	div	Expr	1	atom	a:Expr,b:Expr	\frac{@a}{@b}
+alias	div	\dfrac{@a}{@b}
+alias	div	\tfrac{@a}{@b}
+rule	slash	Expr	1	led:30	a:Expr,b:Expr	@a/@b
+rule	pow	Expr	1	led:60:right	a:Expr,b:Expr	@a^{@b}
+alias	pow	@a^@b
+rule	subscript	Expr	1	led:65	a:Expr,b:Expr	@a_{@b}
+alias	subscript	@a_@b
+rule	pos	Expr	2	atom:40	value:Expr	+{@value}	+\left(@value\right)
+alias	pos	+@value
+rule	neg	Expr	2	atom:40	value:Expr	-{@value}	-\left(@value\right)
+alias	neg	-@value
+rule	double_factorial	Expr	2	led:70	value:Expr	@value!!
+alias	double_factorial	\operatorname{double\_factorial}(@value)
+rule	factorial	Expr	2	led:70	value:Expr	@value!
+rule	abs	Expr	2	atom	value:Expr	\lvert @value\rvert
+alias	abs	|@value|
+rule	floor	Expr	2	atom	value:Expr	\lfloor @value\rfloor
+rule	ceil	Expr	2	atom	value:Expr	\lceil @value\rceil
+rule	conjugate	Expr	2	atom	value:Expr	\overline{@value}
+rule	repeat_decimal	Expr	2	led:66	whole:Expr,repeat:Expr	@whole.\overline{@repeat}
+rule	user_call	Expr	2	atom	f:Name,args:Args	@f(@args)
+rule	arguments	Args	1	list	item:Expr	,
+
+# Elementary and special functions
+call	exp	Expr	2	\exp	x:Expr
+call	ln	Expr	2	\ln	x:Expr
+rule	log	Expr	1	atom	base:Expr,x:Expr	\log_{@base}(@x)
+alias	log	\log_@base @x
+call	log_default	Expr	2	\log	x:Expr
+rule	sqrt	Expr	2	atom	x:Expr	\sqrt{@x}
+rule	cbrt	Expr	2	atom	x:Expr	\sqrt[3]{@x}
+rule	root	Expr	1	atom	degree:Expr,x:Expr	\operatorname{root}(@degree,@x)
+alias	root	\sqrt[@degree]{@x}
+rule	sin	Expr	2	atom:40	x:Expr	\sin(@x)
+alias	sin	\sin{@x}
+alias	sin	\sin @x
+rule	cos	Expr	2	atom:40	x:Expr	\cos(@x)
+alias	cos	\cos{@x}
+alias	cos	\cos @x
+rule	tan	Expr	2	atom:40	x:Expr	\tan(@x)
+alias	tan	\tan{@x}
+alias	tan	\tan @x
+sugar	pow	sin	\sin^@b @x
+sugar	pow	cos	\cos^@b @x
+sugar	pow	tan	\tan^@b @x
+call	cot	Expr	2	\cot	x:Expr
+call	sec	Expr	2	\sec	x:Expr
+call	csc	Expr	2	\csc	x:Expr
+call	sinh	Expr	2	\sinh	x:Expr
+call	cosh	Expr	2	\cosh	x:Expr
+call	tanh	Expr	2	\tanh	x:Expr
+call	coth	Expr	2	\coth	x:Expr
+call	sech	Expr	2	\operatorname{sech}	x:Expr
+call	csch	Expr	2	\operatorname{csch}	x:Expr
+call	asin	Expr	2	\arcsin	x:Expr
+alias	asin	\operatorname{asin}(@x)
+call	acos	Expr	2	\arccos	x:Expr
+alias	acos	\operatorname{acos}(@x)
+call	atan	Expr	2	\arctan	x:Expr
+alias	atan	\operatorname{atan}(@x)
+call	acot	Expr	2	\operatorname{acot}	x:Expr
+alias	acot	\operatorname{arccot}(@x)
+call	asec	Expr	2	\operatorname{asec}	x:Expr
+alias	asec	\operatorname{arcsec}(@x)
+call	acsc	Expr	2	\operatorname{acsc}	x:Expr
+alias	acsc	\operatorname{arccsc}(@x)
+call	asinh	Expr	2	\operatorname{asinh}	x:Expr
+alias	asinh	\operatorname{arsinh}(@x)
+alias	asinh	\operatorname{arcsinh}(@x)
+call	acosh	Expr	2	\operatorname{acosh}	x:Expr
+alias	acosh	\operatorname{arcosh}(@x)
+alias	acosh	\operatorname{arccosh}(@x)
+call	atanh	Expr	2	\operatorname{atanh}	x:Expr
+alias	atanh	\operatorname{artanh}(@x)
+alias	atanh	\operatorname{arctanh}(@x)
+call	acoth	Expr	2	\operatorname{acoth}	x:Expr
+call	asech	Expr	2	\operatorname{asech}	x:Expr
+call	acsch	Expr	2	\operatorname{acsch}	x:Expr
+call	atan2	Expr	1	\operatorname{atan2}	y:Expr,x:Expr
+call	sign	Expr	2	\operatorname{sign}	x:Expr
+call	round	Expr	2	\operatorname{round}	x:Expr
+call	trunc	Expr	2	\operatorname{trunc}	x:Expr
+call	fracpart	Expr	2	\operatorname{frac}	x:Expr
+call	gamma	Expr	2	\Gamma	x:Expr
+alias	gamma	\operatorname{gamma}(@x)
+alias	gamma	\operatorname{Gamma}(@x)
+call	zeta	Expr	2	\zeta	x:Expr
+alias	zeta	\operatorname{zeta}(@x)
+call	erf	Expr	2	\operatorname{erf}	x:Expr
+call	erfc	Expr	2	\operatorname{erfc}	x:Expr
+call	digamma	Expr	2	\psi	x:Expr
+alias	digamma	\operatorname{digamma}(@x)
+call	airy_ai	Expr	2	\operatorname{Ai}	x:Expr
+alias	airy_ai	\operatorname{airy\_ai}(@x)
+call	airy_bi	Expr	2	\operatorname{Bi}	x:Expr
+alias	airy_bi	\operatorname{airy\_bi}(@x)
+call	elliptic_k	Expr	2	\operatorname{elliptic\_k}	x:Expr
+call	elliptic_e	Expr	2	\operatorname{elliptic\_e}	x:Expr
+call	mod	Expr	1	\operatorname{mod}	a:Expr,b:Expr
+call	beta	Expr	1	\operatorname{B}	a:Expr,b:Expr
+alias	beta	\operatorname{beta}(@a,@b)
+alias	beta	\operatorname{Beta}(@a,@b)
+rule	lambertw	Expr	1	atom	n:Expr,x:Expr	\mathrm{W}_{@n}(@x)
+alias	lambertw	\operatorname{lambertw}(@n,@x)
+rule	polygamma	Expr	1	atom	n:Expr,x:Expr	\psi^{(@n)}(@x)
+alias	polygamma	\operatorname{polygamma}(@n,@x)
+rule	besselj	Expr	1	atom	n:Expr,x:Expr	\mathrm{J}_{@n}(@x)
+alias	besselj	\operatorname{besselj}(@n,@x)
+rule	bessely	Expr	1	atom	n:Expr,x:Expr	\mathrm{Y}_{@n}(@x)
+alias	bessely	\operatorname{bessely}(@n,@x)
+rule	besseli	Expr	1	atom	n:Expr,x:Expr	\mathrm{I}_{@n}(@x)
+alias	besseli	\operatorname{besseli}(@n,@x)
+rule	besselk	Expr	1	atom	n:Expr,x:Expr	\mathrm{K}_{@n}(@x)
+alias	besselk	\operatorname{besselk}(@n,@x)
+rule	polylog	Expr	1	atom	n:Expr,x:Expr	\operatorname{Li}_{@n}(@x)
+alias	polylog	\operatorname{polylog}(@n,@x)
+call	clamp	Expr	1	\operatorname{clamp}	x:Expr,lo:Expr,hi:Expr
+rule	binomial	Expr	1	atom	n:Expr,k:Expr	\binom{@n}{@k}
+alias	binomial	\dbinom{@n}{@k}
+alias	binomial	\tbinom{@n}{@k}
+call	min	Expr	2	\min	x:Args
+call	max	Expr	2	\max	x:Args
+call	gcd	Expr	2	\gcd	x:Args
+call	lcm	Expr	2	\operatorname{lcm}	x:Args
+call	real	Expr	2	\Re	x:Expr
+call	imag	Expr	2	\Im	x:Expr
+
+# Binders and calculus
+rule	limit	Expr	2	atom	var:Name,target:Expr,body:Expr	\lim_{@var\to @target}{@body}
+alias	limit	\lim_{@var\to @target}@body
+alias	limit	\lim_{@var\rightarrow @target}@body
+rule	limitleft	Expr	2	atom	var:Name,target:Expr,body:Expr	\lim_{@var\to {@target}^{-}}{@body}
+alias	limitleft	\lim_{@var\to @target^-}@body
+alias	limitleft	\lim_{@var\to @target^{-}}@body
+rule	limitright	Expr	2	atom	var:Name,target:Expr,body:Expr	\lim_{@var\to {@target}^{+}}{@body}
+alias	limitright	\lim_{@var\to @target^+}@body
+alias	limitright	\lim_{@var\to @target^{+}}@body
+rule	limsup	Expr	2	atom	var:Name,target:Expr,body:Expr	\limsup_{@var\to @target}{@body}
+alias	limsup	\limsup_{@var\to @target}@body
+rule	liminf	Expr	2	atom	var:Name,target:Expr,body:Expr	\liminf_{@var\to @target}{@body}
+alias	liminf	\liminf_{@var\to @target}@body
+rule	sum	Expr	2	atom	index:Name,lo:Expr,hi:Expr,body:Expr	\sum_{@index=@lo}^{@hi}{@body}
+alias	sum	\sum_{@index=@lo}^{@hi}@body
+rule	sum_condition	Expr	2	atom	condition:Stmt,body:Expr	\sum_{@condition}{@body}
+alias	sum_condition	\sum_{@condition}@body
+rule	product	Expr	2	atom	index:Name,lo:Expr,hi:Expr,body:Expr	\prod_{@index=@lo}^{@hi}{@body}
+alias	product	\prod_{@index=@lo}^{@hi}@body
+rule	integral	Expr	2	atom	body:Expr,var:Name	\int {@body}\diff @var	\int {@body}\,\mathrm{d}@var
+alias	integral	\int @body\diff @var
+rule	integral_bounds	Expr	2	atom	lo:Expr,hi:Expr,body:Expr,var:Name	\int_{@lo}^{@hi}{@body}\diff @var	\int_{@lo}^{@hi}{@body}\,\mathrm{d}@var
+alias	integral_bounds	\int_{@lo}^{@hi}@body\diff @var
+alias	integral_bounds	\int_@lo^@hi @body\diff @var
+rule	double_integral	Expr	2	atom	domain:Expr,body:Expr,x:Name,y:Name	\iint_{@domain}{@body}\diff @x\diff @y	\iint_{@domain}{@body}\,\mathrm{d}@x\,\mathrm{d}@y
+alias	double_integral	\iint_{@domain}@body\diff @x\diff @y
+rule	triple_integral	Expr	2	atom	domain:Expr,body:Expr,x:Name,y:Name,z:Name	\iiint_{@domain}{@body}\diff @x\diff @y\diff @z	\iiint_{@domain}{@body}\,\mathrm{d}@x\,\mathrm{d}@y\,\mathrm{d}@z
+rule	derivative	Expr	2	atom	body:Expr,var:Name	\frac{\diff @body}{\diff @var}	\frac{\mathrm{d}@body}{\mathrm{d}@var}
+alias	derivative	\dfrac{\diff @body}{\diff @var}
+alias	derivative	\tfrac{\diff @body}{\diff @var}
+alias	derivative	\frac{d @body}{d @var}
+rule	nth_derivative	Expr	2	atom	order:Expr,body:Expr,var:Name	\frac{\diff^{@order}{@body}}{\diff @var^{@order}}	\frac{\mathrm{d}^{@order}{@body}}{\mathrm{d}@var^{@order}}
+alias	nth_derivative	\frac{\diff^{@order}@body}{\diff @var^{@order}}
+alias	nth_derivative	\frac{d^{@order}@body}{d @var^{@order}}
+alias	nth_derivative	\operatorname{D}^{@order}_{@var}{@body}
+rule	partial	Expr	2	atom	body:Expr,var:Name	\frac{\partial @body}{\partial @var}
+rule	partial_mixed	Expr	2	atom	body:Expr,x:Name,y:Name	\frac{\partial^{2}@body}{\partial @x\partial @y}
+rule	gradient	Expr	2	atom:40	body:Expr	\nabla {@body}
+alias	gradient	\nabla @body
+rule	divergence	Expr	2	atom:40	body:Expr	\nabla\cdot {@body}
+alias	divergence	\nabla\cdot @body
+rule	curl	Expr	2	atom:40	body:Expr	\nabla\times {@body}
+alias	curl	\nabla\times @body
+rule	prime	Expr	2	led:70	value:Expr	@value\prime
+alias	prime	@value'
+rule	prime_call	Expr	2	atom	f:Name,args:Args	@f^{\prime}(@args)
+alias	prime_call	@f'(@args)
+rule	double_prime_call	Expr	2	atom	f:Name,args:Args	@f^{\prime\prime}(@args)
+alias	double_prime_call	@f''(@args)
+rule	time_derivative	Expr	2	atom	x:Expr	\dot{@x}
+rule	time_second_derivative	Expr	2	atom	x:Expr	\ddot{@x}
+
+# Linear algebra, geometry and decorations
+rule	vector	Expr	2	atom	value:Expr	\vec{@value}
+alias	vector	\overrightarrow{@value}
+rule	bold	Expr	2	atom	value:Expr	\mathbf{@value}
+rule	matrix_grid	Grid	1	grid	cell:Expr	-
+rule	matrix	Expr	2	atom	grid:Grid	\begin{bmatrix}@grid\end{bmatrix}
+alias	matrix	\begin{pmatrix}@grid\end{pmatrix}
+alias	matrix	\begin{matrix}@grid\end{matrix}
+call	determinant	Expr	2	\det	value:Expr
+sugar	determinant	matrix	\begin{vmatrix}@grid\end{vmatrix}
+rule	transpose	Expr	2	led:60	value:Expr	@value^{\mathsf{T}}
+rule	inner	Expr	2	atom	a:Expr,b:Expr	\langle @a,@b\rangle
+call	dot	Expr	1	\operatorname{dot}	a:Expr,b:Expr
+call	cross	Expr	1	\operatorname{cross}	a:Expr,b:Expr
+rule	norm	Expr	2	atom	value:Expr	\lVert @value\rVert
+alias	norm	\Vert @value\Vert
+alias	norm	\|@value\|
+call	trace	Expr	2	\operatorname{tr}	value:Expr
+call	rank	Expr	2	\operatorname{rank}	value:Expr
+rule	angle	Expr	2	atom	value:Expr	\angle {@value}
+alias	angle	\angle @value
+rule	indices	Indices	1	list	item:Expr	,
+rule	tensor	Expr	2	atom	value:Expr,upper:Indices,lower:Indices	\tensor{@value}{@upper}{@lower}	\mathord{@value}^{@upper}_{@lower}
+alias	tensor	\mathord{@value}^{@upper}_{@lower}
+
+# Sets, tuples, intervals and mappings
+rule	emptyset	Expr	1	atom	-	\varnothing
+alias	emptyset	\emptyset
+rule	set	Expr	2	atom	items:Args	\{@items\}
+rule	set_builder	Expr	2	atom	var:Name,condition:Stmt	\{@var\mid @condition\}
+alias	set_builder	\{@var:@condition\}
+alias	set_builder	\{@var|@condition\}
+rule	tuple	Expr	2	atom	a:Expr,b:Args	(@a,@b)
+rule	interval_oo	Expr	2	atom	a:Expr,b:Expr	\mathopen{(}@a,@b\mathclose{)}
+rule	interval_oc	Expr	2	atom	a:Expr,b:Expr	(@a,@b]
+rule	interval_co	Expr	2	atom	a:Expr,b:Expr	[@a,@b)
+rule	interval_cc	Expr	2	atom	a:Expr,b:Expr	[@a,@b]
+rule	union	Expr	1	led:12	a:Expr,b:Expr	@a\cup @b
+rule	intersection	Expr	1	led:14	a:Expr,b:Expr	@a\cap @b
+rule	setminus	Expr	1	led:14	a:Expr,b:Expr	@a\setminus @b
+rule	cartesian	Expr	1	led:14	a:Expr,b:Expr	@a\mathbin{\times}_{\mathrm{set}}@b
+rule	naturals	Expr	1	atom	-	\mathbb{N}
+rule	integers	Expr	1	atom	-	\mathbb{Z}
+rule	rationals	Expr	1	atom	-	\mathbb{Q}
+rule	reals	Expr	1	atom	-	\mathbb{R}
+rule	complex	Expr	1	atom	-	\mathbb{C}
+
+# Probability, statistics, combinatorics and common transforms
+rule	event_statement	Event	1	lift	value:Stmt	-
+rule	event_expression	Event	1	lift	value:Expr	-
+rule	conditional_probability	Expr	2	atom	event:Event,given:Event	\Pr(@event\mid @given)
+alias	conditional_probability	\Pr(@event|@given)
+alias	conditional_probability	P(@event\mid @given)
+alias	conditional_probability	P(@event|@given)
+rule	probability	Expr	2	atom	event:Event	\Pr(@event)
+alias	probability	P(@event)
+call	expectation	Expr	2	\mathbb{E}	x:Expr
+call	variance	Expr	2	\operatorname{Var}	x:Expr
+call	covariance	Expr	2	\operatorname{Cov}	a:Expr,b:Expr
+call	normal	Expr	2	\mathcal{N}	mean:Expr,var:Expr
+call	bernoulli	Expr	2	\operatorname{Bernoulli}	p:Expr
+call	poisson	Expr	2	\operatorname{Poisson}	rate:Expr
+call	uniform	Expr	2	\operatorname{Uniform}	a:Expr,b:Expr
+call	permutation	Expr	2	\operatorname{Perm}	n:Expr,k:Expr
+rule	sample_mean	Expr	2	atom	x:Expr	\bar{@x}
+rule	fourier	Expr	2	atom	x:Expr	\mathcal{F}[@x]
+rule	laplace	Expr	2	atom	x:Expr	\mathcal{L}[@x]
+
+# Statements and statement-bearing expressions
+rule	equation	Stmt	1	led:10	a:Expr,b:Expr	@a=@b
+alias	equation	@a&=@b
+rule	true	Stmt	1	atom	-	\top
+rule	false	Stmt	1	atom	-	\bot
+rule	neq	Stmt	1	led:10	a:Expr,b:Expr	@a\ne @b
+alias	neq	@a\neq @b
+rule	comparison	Stmt	1	led:10	head:Expr,tail:Comparisons	@head@tail
+rule	comparison_list	Comparisons	1	list	item:Comparison	-
+rule	lt	Comparison	1	atom	x:Expr	<@x
+rule	le	Comparison	1	atom	x:Expr	\le @x
+alias	le	\leq @x
+alias	le	<=@x
+rule	gt	Comparison	1	atom	x:Expr	>@x
+rule	ge	Comparison	1	atom	x:Expr	\ge @x
+alias	ge	\geq @x
+alias	ge	>=@x
+rule	member	Stmt	1	led:10	a:Expr,b:Expr	@a\in @b
+rule	not_member	Stmt	1	led:10	a:Expr,b:Expr	@a\notin @b
+rule	subset	Stmt	1	led:10	a:Expr,b:Expr	@a\subset @b
+rule	subseteq	Stmt	1	led:10	a:Expr,b:Expr	@a\subseteq @b
+rule	supset	Stmt	1	led:10	a:Expr,b:Expr	@a\supset @b
+rule	supseteq	Stmt	1	led:10	a:Expr,b:Expr	@a\supseteq @b
+rule	divides	Stmt	1	led:10	a:Expr,b:Expr	@a\mid @b
+rule	congruence_mod	Stmt	1	led:10	a:Expr,b:Expr,m:Expr	@a\equiv @b\pmod{@m}
+rule	congruent	Stmt	1	led:10	a:Expr,b:Expr	@a\equiv @b
+rule	distributed	Stmt	1	led:10	a:Expr,b:Expr	@a\sim @b
+rule	approx	Stmt	1	led:10	a:Expr,b:Expr	@a\approx @b
+rule	parallel	Stmt	1	led:10	a:Expr,b:Expr	@a\parallel @b
+rule	perpendicular	Stmt	1	led:10	a:Expr,b:Expr	@a\perp @b
+rule	type_arrow	Stmt	2	atom	f:Name,a:Expr,b:Expr	@f:@a\to @b
+rule	maps_to	Stmt	1	led:10	a:Expr,b:Expr	@a\mapsto @b
+rule	and	Stmt	1	led:6	a:Stmt,b:Stmt	@a\land @b
+rule	or	Stmt	1	led:5	a:Stmt,b:Stmt	@a\lor @b
+rule	implies	Stmt	1	led:4:right	a:Stmt,b:Stmt	@a\implies @b
+alias	implies	@a\Rightarrow @b
+rule	iff	Stmt	1	led:3	a:Stmt,b:Stmt	@a\iff @b
+alias	iff	@a\Leftrightarrow @b
+rule	not	Stmt	2	atom:8	value:Stmt	\neg {@value}
+alias	not	\neg @value
+rule	forall	Stmt	2	atom	var:Name,body:Stmt	\forall @var\colon {@body}
+alias	forall	\forall @var:@body
+alias	forall	\forall @var,@body
+rule	exists	Stmt	2	atom	var:Name,body:Stmt	\exists @var\colon {@body}
+alias	exists	\exists @var:@body
+alias	exists	\exists @var,@body
+rule	forall_in	Stmt	2	atom	var:Name,domain:Expr,body:Stmt	\forall @var\in @domain\colon {@body}
+alias	forall_in	\forall @var\in @domain:@body
+alias	forall_in	\forall @var\in @domain,@body
+rule	exists_in	Stmt	2	atom	var:Name,domain:Expr,body:Stmt	\exists @var\in @domain\colon {@body}
+alias	exists_in	\exists @var\in @domain:@body
+alias	exists_in	\exists @var\in @domain,@body
+rule	system_items	Statements	1	list	item:Stmt	\\
+rule	system	Stmt	2	atom	rows:Statements	\left\{\begin{aligned}@rows\end{aligned}\right.
+alias	system	\begin{cases}@rows\end{cases}
+alias	system	\begin{aligned}@rows\end{aligned}
+alias	system	\left\{\begin{array}{l}@rows\end{array}\right.
+rule	piecewise_rows	Branches	1	list	item:Branch	\\
+rule	branch	Branch	1	atom	value:Expr,condition:Stmt	@value&\text{if }@condition
+alias	branch	@value&@condition
+rule	otherwise	Branch	1	atom	value:Expr	@value&\text{otherwise}
+alias	otherwise	@value&\text{else}
+rule	piecewise	Expr	2	atom	rows:Branches	\begin{cases}@rows\end{cases}
+
+name	alpha	\alpha
+name	beta	\beta
+name	delta	\delta
+name	epsilon	\epsilon
+name	varepsilon	\varepsilon
+name	eta	\eta
+name	theta	\theta
+name	vartheta	\vartheta
+name	iota	\iota
+name	kappa	\kappa
+name	varkappa	\varkappa
+name	lambda	\lambda
+name	mu	\mu
+name	nu	\nu
+name	xi	\xi
+name	rho	\rho
+name	varrho	\varrho
+name	sigma	\sigma
+name	varsigma	\varsigma
+name	tau	\tau
+name	upsilon	\upsilon
+name	chi	\chi
+name	omega	\omega
+name	Delta	\Delta
+name	Theta	\Theta
+name	Lambda	\Lambda
+name	Xi	\Xi
+name	Pi	\Pi
+name	Sigma	\Sigma
+name	Upsilon	\Upsilon
+name	Phi	\Phi
+name	Psi	\Psi
+name	Omega	\Omega
