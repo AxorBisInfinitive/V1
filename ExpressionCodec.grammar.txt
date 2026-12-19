@@ -1,11 +1,67 @@
 roots	Expr	Stmt
+# Reserve unsigned indices congruent to period - 1 for the pure text root.
+index-text	text	1025
 # rule	id	sort	weight	layout	slots	input pattern	optional output template
 # call	id	sort	weight	TeX head	slots
 # alias	id	input pattern
 # name	identifier	TeX command
 # fence	id	slot	scope:min[:binding] | separator token
+# type-sort	sort	type
+# typing	rule	output type	child types in slot order
+# type-axes	constructor	1|2|element
+# infer-axis	rule	identifier source slot	1-based unknown output axis
+# type-shape	rule	result axes or grid:join	slot axes separated by ;	optional compatibility constraints
+# Axes: - has no dimensions, ? is unknown, a repeated name must match exactly.
+# Output sum(a,b) adds known axis sizes (or yields unknown).
+# type-binding	rule	variable-slot	domain-slot|-	body-slot	element|fixed:TYPE
+# Multiple bindings in one rule declare distinct names in the same body.
+# type-reference	rule	identifier-slot
+# Inference analysis: domain order defines the deterministic witness preference.
+# infer-name	reference rule	type domain
+# infer-call	call rule	function name slot	argument list slot	type domain	optional result transform
+# infer-declaration	rule	function name slot	input set slot	output set slot
 # scope groups a value below min; a trailing scoped slot gives its rule the
 # specified visual binding, or min - 1. A separator only fences exposed tokens.
+
+# Initial type categories used by the typed enumerator.
+type-sort	Expr	Real
+type-sort	Stmt	Bool
+type-sort	Name	Identifier
+type-sort	Differential	Real
+type-sort	Text	Text
+type-sort	Args	ScalarArgs
+type-sort	Grid	GridValue
+type-sort	Indices	ScalarIndices
+type-sort	Event	Bool
+type-sort	Comparison	Comparison
+type-sort	Comparisons	ComparisonList
+type-sort	Statements	BoolStatements
+type-sort	Branch	ScalarBranch
+type-sort	Branches	ScalarBranches
+type-sub	Nat	Int
+type-sub	Int	Rat
+type-sub	Rat	Real
+type-sub	Real	Complex
+type-sub	ExtReal	Real
+type-domain	Any	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text,Identifier,Set<Nat>,Set<Int>,Set<Rat>,Set<Real>,Set<ExtReal>,Set<Complex>,Set<Bool>,Set<Text>
+type-domain	Numeric	Nat,Int,Rat,Real,ExtReal,Complex
+type-domain	Ordered	Nat,Int,Rat,Real,ExtReal
+type-domain	Integral	Nat,Int
+type-domain	Continuous	Real,Complex
+type-domain	Element	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text
+type-domain	SetElement	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text
+type-domain	Equality	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text,Set<Nat>,Set<Int>,Set<Rat>,Set<Real>,Set<ExtReal>,Set<Complex>,Set<Bool>,Set<Text>
+type-domain	Value	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text,Set<Nat>,Set<Int>,Set<Rat>,Set<Real>,Set<ExtReal>,Set<Complex>,Set<Bool>,Set<Text>,Vector<Nat>,Vector<Int>,Vector<Rat>,Vector<Real>,Vector<ExtReal>,Vector<Complex>,Matrix<Nat>,Matrix<Int>,Matrix<Rat>,Matrix<Real>,Matrix<ExtReal>,Matrix<Complex>,Distribution<Nat>,Distribution<Int>,Distribution<Rat>,Distribution<Real>,Distribution<ExtReal>,Distribution<Complex>,Distribution<Bool>
+type-domain	Indexable	Vector<Nat>,Vector<Int>,Vector<Rat>,Vector<Real>,Vector<ExtReal>,Vector<Complex>,Matrix<Nat>,Matrix<Int>,Matrix<Rat>,Matrix<Real>,Matrix<ExtReal>,Matrix<Complex>
+type-domain	FreeValue	Real,Int,Nat,Rat,Complex,ExtReal,Bool,Text,Set<Real>,Set<Int>,Set<Nat>,Set<Rat>,Set<Complex>,Set<ExtReal>,Set<Bool>,Set<Text>
+type-axes	Grid	2
+type-axes	Matrix	2
+type-axes	Vector	1
+type-axes	Args	element
+type-axes	Branch	element
+type-axes	Branches	element
+type-axes	ScalarIndices	1
+type-axes	Tensor	2
 
 # Literals and operators
 rule	identifier	Name	4	name	-	-
@@ -178,7 +234,9 @@ rule	liminf	Expr	2	atom	var:Name,target:Expr,body:Expr	\liminf_{@var\to @target}
 alias	liminf	\liminf_{@var\to @target}@body
 rule	sum	Expr	2	atom	index:Name,lo:Expr,hi:Expr,body:Expr	\sum_{@index=@lo}^{@hi}{@body}
 alias	sum	\sum_{@index=@lo}^{@hi}@body
-rule	sum_condition	Expr	2	atom	condition:Stmt,body:Expr	\sum_{@condition}{@body}
+rule	sum_in	Expr	2	atom	index:Name,domain:Expr,body:Expr	\sum_{@index\in @domain}{@body}
+alias	sum_in	\sum_{@index\in @domain}@body
+rule	sum_condition	Expr	2	atom	condition:Stmt,body:Expr	\sum_{@condition}{@body}	\sum_{{@condition}}{@body}
 alias	sum_condition	\sum_{@condition}@body
 rule	product	Expr	2	atom	index:Name,lo:Expr,hi:Expr,body:Expr	\prod_{@index=@lo}^{@hi}{@body}
 alias	product	\prod_{@index=@lo}^{@hi}@body
@@ -190,16 +248,17 @@ alias	integral_bounds	\int_@lo^@hi @body\diff @var
 rule	double_integral	Expr	2	atom	domain:Expr,body:Expr,x:Name,y:Name	\iint_{@domain}{@body}\diff @x\diff @y	\iint_{@domain}{@body}\,\mathrm{d}@x\,\mathrm{d}@y
 alias	double_integral	\iint_{@domain}@body\diff @x\diff @y
 rule	triple_integral	Expr	2	atom	domain:Expr,body:Expr,x:Name,y:Name,z:Name	\iiint_{@domain}{@body}\diff @x\diff @y\diff @z	\iiint_{@domain}{@body}\,\mathrm{d}@x\,\mathrm{d}@y\,\mathrm{d}@z
-rule	derivative	Expr	2	atom	body:Expr,var:Name	\frac{\diff @body}{\diff @var}	\frac{\mathrm{d}@body}{\mathrm{d}@var}
+rule	differential_variable	Differential	1	lift	value:Name	-
+rule	derivative	Expr	2	atom	body:Expr,var:Differential	\frac{\diff @body}{\diff @var}	\frac{\mathrm{d}@body}{\mathrm{d}@var}
 alias	derivative	\dfrac{\diff @body}{\diff @var}
 alias	derivative	\tfrac{\diff @body}{\diff @var}
 alias	derivative	\frac{d @body}{d @var}
-rule	nth_derivative	Expr	2	atom	order:Expr,body:Expr,var:Name	\frac{\diff^{@order}{@body}}{\diff @var^{@order}}	\frac{\mathrm{d}^{@order}{@body}}{\mathrm{d}@var^{@order}}
+rule	nth_derivative	Expr	2	atom	order:Expr,body:Expr,var:Differential	\frac{\diff^{@order}{@body}}{\diff @var^{@order}}	\frac{\mathrm{d}^{@order}{@body}}{\mathrm{d}@var^{@order}}
 alias	nth_derivative	\frac{\diff^{@order}@body}{\diff @var^{@order}}
 alias	nth_derivative	\frac{d^{@order}@body}{d @var^{@order}}
 alias	nth_derivative	\operatorname{D}^{@order}_{@var}{@body}
-rule	partial	Expr	2	atom	body:Expr,var:Name	\frac{\partial @body}{\partial @var}
-rule	partial_mixed	Expr	2	atom	body:Expr,x:Name,y:Name	\frac{\partial^{2}@body}{\partial @x\partial @y}
+rule	partial	Expr	2	atom	body:Expr,var:Differential	\frac{\partial @body}{\partial @var}
+rule	partial_mixed	Expr	2	atom	body:Expr,x:Differential,y:Differential	\frac{\partial^{2}@body}{\partial @x\partial @y}
 rule	gradient	Expr	2	atom:40	body:Expr	\nabla {@body}
 alias	gradient	\nabla @body
 rule	divergence	Expr	2	atom:40	body:Expr	\nabla\cdot {@body}
@@ -244,6 +303,9 @@ alias	tensor	\mathord{@value}^{@upper}_{@lower}
 rule	emptyset	Expr	1	atom	-	\varnothing
 alias	emptyset	\emptyset
 rule	set	Expr	2	atom	items:Args	\{@items\}
+rule	set_builder_in	Expr	2	atom	var:Name,domain:Expr,condition:Stmt	\{@var\in @domain\mid @condition\}
+alias	set_builder_in	\{@var\in @domain:@condition\}
+alias	set_builder_in	\{@var\in @domain|@condition\}
 rule	set_builder	Expr	2	atom	var:Name,condition:Stmt	\{@var\mid @condition\}
 alias	set_builder	\{@var:@condition\}
 alias	set_builder	\{@var|@condition\}
@@ -259,12 +321,15 @@ rule	cartesian	Expr	1	led:14	a:Expr,b:Expr	@a\mathbin{\times}_{\mathrm{set}}@b
 rule	naturals	Expr	1	atom	-	\mathbb{N}
 rule	integers	Expr	1	atom	-	\mathbb{Z}
 rule	rationals	Expr	1	atom	-	\mathbb{Q}
+rule	real_plane	Expr	2	atom	-	\mathbb{R}^{2}
+alias	real_plane	\mathbb{R}^2
+rule	real_space	Expr	2	atom	-	\mathbb{R}^{3}
+alias	real_space	\mathbb{R}^3
 rule	reals	Expr	1	atom	-	\mathbb{R}
 rule	complex	Expr	1	atom	-	\mathbb{C}
 
 # Probability, statistics, combinatorics and common transforms
 rule	event_statement	Event	1	lift	value:Stmt	-
-rule	event_expression	Event	1	lift	value:Expr	-
 rule	conditional_probability	Expr	2	atom	event:Event,given:Event	\Pr(@event\mid @given)
 alias	conditional_probability	\Pr(@event|@given)
 alias	conditional_probability	P(@event\mid @given)
@@ -348,6 +413,343 @@ rule	otherwise	Branch	1	atom	value:Expr	@value&\text{otherwise}
 alias	otherwise	@value&\text{else}
 rule	piecewise	Expr	2	atom	rows:Branches	\begin{cases}@rows\end{cases}
 
+# Type signatures refine the sort defaults above.
+typing	number	Nat	-	integer
+typing	number	Rat	-	decimal
+typing	text	Text	Text
+typing	symbol	Real	Identifier
+type-reference	symbol	value
+infer-name	symbol	FreeValue
+typing	pi	Real	-
+typing	e	Real	-
+typing	phi	Real	-
+typing	euler_gamma	Real	-
+typing	catalan	Real	-
+typing	constant_1119	Real	-
+typing	infinity	ExtReal	-
+typing	imaginary	Complex	-
+
+typing	add	join($a,$b)	$a,$b	Numeric($a),Numeric($b)
+typing	add	Matrix<join($a,$b)>	Matrix<$a>,Matrix<$b>	Numeric($a),Numeric($b)
+typing	add	Vector<join($a,$b)>	Vector<$a>,Vector<$b>	Numeric($a),Numeric($b)
+typing	add	Tensor<join($a,$b)>	Tensor<$a>,Tensor<$b>	Numeric($a),Numeric($b)
+typing	sub	subtract($a,$b)	$a,$b	Numeric($a),Numeric($b)
+typing	sub	Matrix<subtract($a,$b)>	Matrix<$a>,Matrix<$b>	Numeric($a),Numeric($b)
+typing	sub	Vector<subtract($a,$b)>	Vector<$a>,Vector<$b>	Numeric($a),Numeric($b)
+typing	sub	Tensor<subtract($a,$b)>	Tensor<$a>,Tensor<$b>	Numeric($a),Numeric($b)
+typing	mul	join($a,$b)	$a,$b	Numeric($a),Numeric($b)
+typing	mul	Matrix<join($a,$b)>	Matrix<$a>,Matrix<$b>	Numeric($a),Numeric($b)
+typing	mul	Matrix<join($a,$b)>	Matrix<$a>,$b	Numeric($a),Numeric($b)
+typing	mul	Matrix<join($a,$b)>	$a,Matrix<$b>	Numeric($a),Numeric($b)
+typing	mul	Vector<join($a,$b)>	Matrix<$a>,Vector<$b>	Numeric($a),Numeric($b)
+typing	mul	Vector<join($a,$b)>	Vector<$a>,$b	Numeric($a),Numeric($b)
+typing	mul	Vector<join($a,$b)>	$a,Vector<$b>	Numeric($a),Numeric($b)
+# Tensor rank stores (upper arity, lower arity); these are not matrix axes.
+typing	mul	Tensor<join($a,$b)>	Tensor<$a>,$b	Numeric($a),Numeric($b)
+typing	mul	Tensor<join($a,$b)>	$a,Tensor<$b>	Numeric($a),Numeric($b)
+type-shape	add	m,n	m,n;m,n
+type-shape	add	merge(m,n)	m;n
+type-shape	sub	m,n	m,n;m,n
+type-shape	sub	merge(m,n)	m;n
+type-shape	mul	m,n	m,k;k,n
+type-shape	mul	m,n	m,n;-
+type-shape	mul	m,n	-;m,n
+type-shape	mul	m	m,k;n	compatible(k,n)
+type-shape	mul	n	n;-
+type-shape	mul	n	-;n
+typing	div	divide($a,$b)	$a,$b	Numeric($a),Numeric($b)
+typing	slash	divide($a,$b)	$a,$b	Numeric($a),Numeric($b)
+typing	pow	power($a,$b)	$a,$b	Numeric($a),Numeric($b)
+typing	pos	$a	$a	Numeric($a)
+typing	neg	negate($a)	$a	Numeric($a)
+typing	double_factorial	Int	$a	Integral($a)
+typing	factorial	Nat	$a	Integral($a)
+typing	abs	Real	$a	Numeric($a)
+typing	floor	Int	$a	Ordered($a)
+typing	ceil	Int	$a	Ordered($a)
+typing	conjugate	$a	$a	Numeric($a)
+
+typing	exp	analytic($a)	$a	Numeric($a)
+typing	ln	Complex	$a	Numeric($a)
+typing	log	Complex	$a,$b	Numeric($a),Numeric($b)
+typing	log_default	Complex	$a	Numeric($a)
+typing	sqrt	Complex	$a	Numeric($a)
+typing	cbrt	Complex	$a	Numeric($a)
+typing	root	Complex	$a,$b	Numeric($a),Numeric($b)
+typing	sin	analytic($a)	$a	Numeric($a)
+typing	cos	analytic($a)	$a	Numeric($a)
+typing	tan	analytic($a)	$a	Numeric($a)
+typing	cot	analytic($a)	$a	Numeric($a)
+typing	sec	analytic($a)	$a	Numeric($a)
+typing	csc	analytic($a)	$a	Numeric($a)
+typing	sinh	analytic($a)	$a	Numeric($a)
+typing	cosh	analytic($a)	$a	Numeric($a)
+typing	tanh	analytic($a)	$a	Numeric($a)
+typing	coth	analytic($a)	$a	Numeric($a)
+typing	sech	analytic($a)	$a	Numeric($a)
+typing	csch	analytic($a)	$a	Numeric($a)
+typing	asin	Complex	$a	Numeric($a)
+typing	acos	Complex	$a	Numeric($a)
+typing	atan	Complex	$a	Numeric($a)
+typing	acot	Complex	$a	Numeric($a)
+typing	asec	Complex	$a	Numeric($a)
+typing	acsc	Complex	$a	Numeric($a)
+typing	asinh	analytic($a)	$a	Numeric($a)
+typing	acosh	Complex	$a	Numeric($a)
+typing	atanh	Complex	$a	Numeric($a)
+typing	acoth	Complex	$a	Numeric($a)
+typing	asech	Complex	$a	Numeric($a)
+typing	acsch	Complex	$a	Numeric($a)
+typing	atan2	Real	$a,$b	Ordered($a),Ordered($b)
+typing	sign	Int	$a	Numeric($a)
+typing	round	Int	$a	Ordered($a)
+typing	trunc	Int	$a	Ordered($a)
+typing	fracpart	Real	$a	Ordered($a)
+typing	gamma	Complex	$a	Numeric($a)
+typing	zeta	Complex	$a	Numeric($a)
+typing	erf	Complex	$a	Numeric($a)
+typing	erfc	Complex	$a	Numeric($a)
+typing	digamma	Complex	$a	Numeric($a)
+typing	airy_ai	Complex	$a	Numeric($a)
+typing	airy_bi	Complex	$a	Numeric($a)
+typing	elliptic_k	Complex	$a	Numeric($a)
+typing	elliptic_e	Complex	$a	Numeric($a)
+typing	mod	Int	$a,$b	Integral($a),Integral($b)
+typing	beta	Complex	$a,$b	Numeric($a),Numeric($b)
+typing	lambertw	Complex	$a,$b	Numeric($a),Numeric($b)
+typing	polygamma	Complex	$a,$b	Numeric($a),Numeric($b)
+typing	besselj	Complex	$a,$b	Numeric($a),Numeric($b)
+typing	bessely	Complex	$a,$b	Numeric($a),Numeric($b)
+typing	besseli	Complex	$a,$b	Numeric($a),Numeric($b)
+typing	besselk	Complex	$a,$b	Numeric($a),Numeric($b)
+typing	polylog	Complex	$a,$b	Numeric($a),Numeric($b)
+typing	clamp	$a	$a,$a,$a	Numeric($a)
+typing	binomial	Int	$a,$b	Integral($a),Integral($b)
+typing	min	$a	Args<$a>	Ordered($a)
+typing	max	$a	Args<$a>	Ordered($a)
+typing	gcd	Int	Args<$a>	Integral($a)
+typing	lcm	Int	Args<$a>	Integral($a)
+typing	real	Real	Complex
+typing	imag	Real	Complex
+
+typing	arguments	Args<$a>	$a	Value($a)
+typing	arguments.more	Args<join($a,$b)>	$a,Args<$b>	Value($a),Value($b),comparable($a,$b)
+typing	user_call	$a	Identifier,Args<$a>	Value($a)
+infer-call	user_call	f	args	FreeValue
+type-shape	arguments	m,n	m,n
+type-shape	arguments	n	n
+type-shape	arguments.more	m,n	m,n;m,n
+type-shape	arguments.more	merge(m,n)	m;n
+type-shape	user_call	m,n	-;m,n
+type-shape	user_call	n	-;n
+
+typing	emptyset	Set<Real>	-
+typing	set	Set<$a>	Args<$a>	Element($a)
+typing	set_builder	Set<Real>	Identifier,Bool
+typing	set_builder_in	Set<$a>	Identifier,Set<$a>,Bool	SetElement($a)
+type-binding	set_builder	var	-	condition	fixed:Real
+type-binding	set_builder_in	var	domain	condition	element
+typing	interval_oo	Set<join($a,$b)>	$a,$b	Ordered($a),Ordered($b),comparable($a,$b)
+typing	interval_oc	Set<join($a,$b)>	$a,$b	Ordered($a),Ordered($b),comparable($a,$b)
+typing	interval_co	Set<join($a,$b)>	$a,$b	Ordered($a),Ordered($b),comparable($a,$b)
+typing	interval_cc	Set<join($a,$b)>	$a,$b	Ordered($a),Ordered($b),comparable($a,$b)
+typing	naturals	Set<Nat>	-
+typing	integers	Set<Int>	-
+typing	rationals	Set<Rat>	-
+typing	real_plane	Set<Tuple<Real,Real>>	-
+typing	real_space	Set<Tuple<Tuple<Real,Real>,Real>>	-
+typing	reals	Set<Real>	-
+typing	complex	Set<Complex>	-
+typing	union	Set<join($a,$b)>	Set<$a>,Set<$b>	SetElement($a),SetElement($b),comparable($a,$b)
+typing	intersection	Set<join($a,$b)>	Set<$a>,Set<$b>	SetElement($a),SetElement($b),comparable($a,$b)
+typing	setminus	Set<join($a,$b)>	Set<$a>,Set<$b>	SetElement($a),SetElement($b),comparable($a,$b)
+typing	cartesian	Set<Tuple<$a,$b>>	Set<$a>,Set<$b>	SetElement($a),SetElement($b)
+typing	cartesian	Set<Tuple<Tuple<$a,$b>,$c>>	Set<Tuple<$a,$b>>,Set<$c>	Ordered($a),Ordered($b),Ordered($c)
+typing	cartesian	Set<Tuple<$a,Tuple<$b,$c>>>	Set<$a>,Set<Tuple<$b,$c>>	Ordered($a),Ordered($b),Ordered($c)
+typing	member	Bool	$a,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
+typing	not_member	Bool	$a,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
+typing	subset	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
+typing	subseteq	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
+typing	supset	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($b,$a)
+typing	supseteq	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($b,$a)
+typing	tuple	Tuple<$a,Args<$b>>	$a,Args<$b>	Value($a),Value($b)
+
+typing	equation	Bool	$a,$b	Numeric($a),Numeric($b),comparable($a,$b)
+typing	equation	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),comparable($a,$b)
+typing	equation	Bool	Bool,Bool
+typing	equation	Bool	Text,Text
+typing	equation	Bool	Matrix<$a>,Matrix<$b>	Numeric($a),Numeric($b)
+typing	equation	Bool	Vector<$a>,Vector<$b>	Numeric($a),Numeric($b)
+typing	equation	Bool	Tensor<$a>,Tensor<$b>	Numeric($a),Numeric($b)
+typing	neq	Bool	$a,$b	Numeric($a),Numeric($b),comparable($a,$b)
+typing	neq	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),comparable($a,$b)
+typing	neq	Bool	Bool,Bool
+typing	neq	Bool	Text,Text
+typing	neq	Bool	Matrix<$a>,Matrix<$b>	Numeric($a),Numeric($b)
+typing	neq	Bool	Vector<$a>,Vector<$b>	Numeric($a),Numeric($b)
+typing	neq	Bool	Tensor<$a>,Tensor<$b>	Numeric($a),Numeric($b)
+type-shape	equation	-	m,n;m,n
+type-shape	equation	-	m;n	compatible(m,n)
+type-shape	neq	-	m,n;m,n
+type-shape	neq	-	m;n	compatible(m,n)
+typing	comparison	Bool	$a,ComparisonList	Ordered($a)
+typing	lt	Comparison	$a	Ordered($a)
+typing	le	Comparison	$a	Ordered($a)
+typing	gt	Comparison	$a	Ordered($a)
+typing	ge	Comparison	$a	Ordered($a)
+typing	forall	Bool	Identifier,Bool
+typing	exists	Bool	Identifier,Bool
+type-binding	forall	var	-	body	fixed:Real
+type-binding	exists	var	-	body	fixed:Real
+typing	forall_in	Bool	Identifier,Set<$a>,Bool	SetElement($a)
+typing	exists_in	Bool	Identifier,Set<$a>,Bool	SetElement($a)
+type-binding	forall_in	var	domain	body	element
+type-binding	exists_in	var	domain	body	element
+
+typing	limit	$a	Identifier,$b,$a	Ordered($b),Numeric($a)
+typing	limitleft	$a	Identifier,$b,$a	Ordered($b),Numeric($a)
+typing	limitright	$a	Identifier,$b,$a	Ordered($b),Numeric($a)
+typing	limsup	$a	Identifier,$b,$a	Ordered($b),Ordered($a)
+typing	liminf	$a	Identifier,$b,$a	Ordered($b),Ordered($a)
+type-binding	limit	var	-	body	fixed:Real
+type-binding	limitleft	var	-	body	fixed:Real
+type-binding	limitright	var	-	body	fixed:Real
+type-binding	limsup	var	-	body	fixed:Real
+type-binding	liminf	var	-	body	fixed:Real
+typing	sum	$a	Identifier,$b,$c,$a	Integral($b),Integral($c),Numeric($a)
+typing	sum_in	$a	Identifier,Set<$b>,$a	Integral($b),Numeric($a)
+typing	product	$a	Identifier,$b,$c,$a	Integral($b),Integral($c),Numeric($a)
+type-binding	sum	index	-	body	fixed:Int
+type-binding	sum_in	index	domain	body	element
+type-binding	product	index	-	body	fixed:Int
+typing	sum_condition	$a	Bool,$a	Numeric($a)
+typing	integral	analytic($a)	$a,Identifier	Numeric($a)
+typing	integral_bounds	analytic($a)	$b,$c,$a,Identifier	Ordered($b),Ordered($c),Numeric($a)
+typing	double_integral	analytic($a)	Set<Tuple<$b,$c>>,$a,Identifier,Identifier	Ordered($b),Ordered($c),Numeric($a)
+typing	triple_integral	analytic($a)	Set<Tuple<Tuple<$b,$c>,$d>>,$a,Identifier,Identifier,Identifier	Ordered($b),Ordered($c),Ordered($d),Numeric($a)
+typing	triple_integral	analytic($a)	Set<Tuple<$b,Tuple<$c,$d>>>,$a,Identifier,Identifier,Identifier	Ordered($b),Ordered($c),Ordered($d),Numeric($a)
+type-binding	integral	var	-	body	fixed:Real
+type-binding	integral_bounds	var	-	body	fixed:Real
+type-binding	double_integral	x	-	body	fixed:Real
+type-binding	double_integral	y	-	body	fixed:Real
+type-binding	triple_integral	x	-	body	fixed:Real
+type-binding	triple_integral	y	-	body	fixed:Real
+type-binding	triple_integral	z	-	body	fixed:Real
+typing	differential_variable	Real	Identifier
+type-reference	differential_variable	value
+infer-name	differential_variable	FreeValue
+typing	derivative	analytic(join($a,$b))	$a,$b	Numeric($a),Continuous($b)
+typing	nth_derivative	analytic(join($a,$b))	Nat,$a,$b	Numeric($a),Continuous($b)
+typing	partial	analytic(join($a,$b))	$a,$b	Numeric($a),Continuous($b)
+typing	partial_mixed	analytic(join($a,join($b,$c)))	$a,$b,$c	Numeric($a),Continuous($b),Continuous($c)
+
+typing	vector	Vector<$a>	$a	Numeric($a)
+typing	vector	Vector<$a>	Matrix<$a>	Numeric($a)
+typing	bold	$a	$a	Value($a)
+typing	bold	Tensor<$a>	Tensor<$a>	Numeric($a)
+typing	matrix_grid	Grid<$a>	$a	Numeric($a)
+typing	matrix	Matrix<$a>	Grid<$a>	Numeric($a)
+typing	determinant	subtract($a,$a)	Matrix<$a>	Numeric($a)
+typing	transpose	Matrix<$a>	Matrix<$a>	Numeric($a)
+typing	inner	join($a,$b)	Vector<$a>,Vector<$b>	Numeric($a),Numeric($b)
+typing	dot	join($a,$b)	Vector<$a>,Vector<$b>	Numeric($a),Numeric($b)
+typing	cross	Vector<subtract($a,$b)>	Vector<$a>,Vector<$b>	Numeric($a),Numeric($b)
+typing	norm	Real	Vector<$a>	Numeric($a)
+typing	norm	Real	Matrix<$a>	Numeric($a)
+typing	trace	$a	Matrix<$a>	Numeric($a)
+typing	rank	Nat	Matrix<$a>	Numeric($a)
+typing	gradient	Vector<$a>	$a	Numeric($a)
+typing	divergence	$a	Vector<$a>	Numeric($a)
+typing	curl	Vector<$a>	Vector<$a>	Numeric($a)
+typing	angle	Real	Vector<$a>	Numeric($a)
+type-shape	vector	?	-
+type-shape	vector	n	n,1
+infer-axis	vector	value	1
+type-shape	bold	m,n	m,n
+type-shape	bold	n	n
+type-shape	matrix_grid	grid:join	-
+type-shape	matrix	m,n	m,n
+type-shape	determinant	-	n,n
+type-shape	transpose	n,m	m,n
+type-shape	inner	-	m;n	compatible(m,n)
+type-shape	dot	-	m;n	compatible(m,n)
+type-shape	cross	3	m;n	compatible(m,3),compatible(n,3)
+type-shape	trace	-	n,n
+type-shape	gradient	?	-
+type-shape	curl	3	n	compatible(n,3)
+typing	tensor	Tensor<$a>	$a,ScalarIndices,ScalarIndices	Numeric($a)
+type-shape	tensor	u,v	-;u;v
+typing	prime	analytic($a)	$a	Numeric($a)
+typing	prime_call	$a	Identifier,Args<$a>	Element($a)
+typing	double_prime_call	$a	Identifier,Args<$a>	Element($a)
+infer-call	prime_call	f	args	FreeValue	analytic
+infer-call	double_prime_call	f	args	FreeValue	analytic
+typing	time_derivative	$a	$a	Numeric($a)
+typing	time_second_derivative	$a	$a	Numeric($a)
+
+typing	event_statement	Bool	Bool
+typing	conditional_probability	Real	Bool,Bool
+typing	probability	Real	Bool
+typing	expectation	$a	$a	Numeric($a)
+typing	variance	Real	$a	Numeric($a)
+typing	covariance	Real	$a,$b	Numeric($a),Numeric($b)
+typing	normal	Distribution<Real>	Real,Real
+typing	bernoulli	Distribution<Bool>	Real
+typing	poisson	Distribution<Nat>	Real
+typing	uniform	Distribution<Real>	Real,Real
+typing	permutation	Nat	$a,$b	Integral($a),Integral($b)
+typing	sample_mean	$a	$a	Numeric($a)
+typing	fourier	Complex	$a	Numeric($a)
+typing	laplace	Complex	$a	Numeric($a)
+typing	identifier	Identifier	-
+typing	text_value	Text	-
+typing	repeat_decimal	Rat	$a,$b	Integral($a),Integral($b)
+typing	subscript	element($a)	$a,$i	Indexable($a),Integral($i)
+type-shape	subscript	n	m,n;-
+typing	divides	Bool	$a,$b	Integral($a),Integral($b)
+typing	congruence_mod	Bool	$a,$b,$m	Integral($a),Integral($b),Integral($m)
+typing	congruent	Bool	$a,$b	Integral($a),Integral($b)
+typing	distributed	Bool	$a,Distribution<$b>	Value($a),Value($b),subtype($a,$b)
+typing	approx	Bool	$a,$b	Numeric($a),Numeric($b),comparable($a,$b)
+typing	parallel	Bool	Vector<$a>,Vector<$b>	Numeric($a),Numeric($b)
+typing	perpendicular	Bool	Vector<$a>,Vector<$b>	Numeric($a),Numeric($b)
+type-shape	parallel	-	m;n	compatible(m,n)
+type-shape	perpendicular	-	m;n	compatible(m,n)
+typing	maps_to	Bool	$a,$b	Value($a),Value($b)
+typing	type_arrow	Bool	Identifier,$a,$b	Value($a),Value($b)
+infer-declaration	type_arrow	f	a	b
+typing	true	Bool	-
+typing	false	Bool	-
+typing	and	Bool	Bool,Bool
+typing	or	Bool	Bool,Bool
+typing	implies	Bool	Bool,Bool
+typing	iff	Bool	Bool,Bool
+typing	not	Bool	Bool
+typing	comparison_list	ComparisonList	Comparison
+typing	comparison_list.more	ComparisonList	Comparison,ComparisonList
+typing	indices	ScalarIndices	$n	Integral($n)
+typing	indices.more	ScalarIndices	$n,ScalarIndices	Integral($n)
+type-shape	indices	1	-
+type-shape	indices.more	sum(1,n)	-;n
+typing	system_items	BoolStatements	Bool
+typing	system_items.more	BoolStatements	Bool,BoolStatements
+typing	system	Bool	BoolStatements
+typing	branch	Branch<$a>	$a,Bool	Value($a)
+typing	otherwise	Branch<$a>	$a	Value($a)
+typing	piecewise_rows	Branches<$a>	Branch<$a>	Value($a)
+typing	piecewise_rows.more	Branches<$a>	Branch<$a>,Branches<$a>	Value($a)
+typing	piecewise	$a	Branches<$a>	Value($a)
+type-shape	branch	m,n	m,n;-
+type-shape	branch	n	n;-
+type-shape	otherwise	m,n	m,n
+type-shape	otherwise	n	n
+type-shape	piecewise_rows	m,n	m,n
+type-shape	piecewise_rows	n	n
+type-shape	piecewise_rows.more	m,n	m,n;m,n
+type-shape	piecewise_rows.more	merge(m,n)	m;n
+type-shape	piecewise	m,n	m,n
+type-shape	piecewise	n	n
+
 # Visible scopes and separators that ordinary operator precedence cannot express.
 fence	conditional_probability	event	\mid
 fence	conditional_probability	given	\mid
@@ -358,6 +760,7 @@ fence	limitright	body	scope:30
 fence	limsup	body	scope:30
 fence	liminf	body	scope:30
 fence	sum	body	scope:30
+fence	sum_in	body	scope:30
 fence	sum_condition	body	scope:30
 fence	product	body	scope:30
 fence	integral	body	scope:21
