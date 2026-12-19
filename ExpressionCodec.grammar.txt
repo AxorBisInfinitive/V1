@@ -14,7 +14,7 @@ index-text	text	1025
 # type-shape	rule	result axes or grid:join	slot axes separated by ;	optional compatibility constraints
 # Axes: - has no dimensions, ? is unknown, a repeated name must match exactly.
 # Output sum(a,b) adds known axis sizes (or yields unknown).
-# type-binding	rule	variable-slot	domain-slot|-	body-slot	element|fixed:TYPE
+# type-binding	rule	variable-slot	domain-slot|-	body-slot	element|fixed:TYPE|inferred:DOMAIN
 # A variable slot holds a name or a list of names. All names in a rule must differ.
 # type-reference	rule	identifier-slot
 # Inference analysis: domain order defines the deterministic witness preference.
@@ -42,6 +42,11 @@ type-sort	Comparisons	ComparisonList
 type-sort	Statements	BoolStatements
 type-sort	Branch	ScalarBranch
 type-sort	Branches	ScalarBranches
+type-sort	SchemaName	PredicateSymbol
+type-sort	SchemaTerm	SchemaArgument
+type-sort	SchemaArgs	SchemaArguments
+type-sort	SchemaPredicate	Bool
+type-sort	SchemaCondition	SchemaSideCondition
 type-sub	Nat	Int
 type-sub	Int	Rat
 type-sub	Rat	Real
@@ -57,7 +62,8 @@ type-domain	SetElement	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text
 type-domain	Equality	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text,Set<Nat>,Set<Int>,Set<Rat>,Set<Real>,Set<ExtReal>,Set<Complex>,Set<Bool>,Set<Text>
 type-domain	Value	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text,Set<Nat>,Set<Int>,Set<Rat>,Set<Real>,Set<ExtReal>,Set<Complex>,Set<Bool>,Set<Text>,Vector<Nat>,Vector<Int>,Vector<Rat>,Vector<Real>,Vector<ExtReal>,Vector<Complex>,Matrix<Nat>,Matrix<Int>,Matrix<Rat>,Matrix<Real>,Matrix<ExtReal>,Matrix<Complex>,Distribution<Nat>,Distribution<Int>,Distribution<Rat>,Distribution<Real>,Distribution<ExtReal>,Distribution<Complex>,Distribution<Bool>
 type-domain	Indexable	Vector<Nat>,Vector<Int>,Vector<Rat>,Vector<Real>,Vector<ExtReal>,Vector<Complex>,Matrix<Nat>,Matrix<Int>,Matrix<Rat>,Matrix<Real>,Matrix<ExtReal>,Matrix<Complex>
-type-domain	FreeValue	Real,Int,Nat,Rat,Complex,ExtReal,Bool,Text,Set<Real>,Set<Int>,Set<Nat>,Set<Rat>,Set<Complex>,Set<ExtReal>,Set<Bool>,Set<Text>
+# SetObject is a set-theoretic object, not a homogeneous Set<T> or a scalar.
+type-domain	FreeValue	Real,Int,Nat,Rat,Complex,ExtReal,Bool,Text,Set<Real>,Set<Int>,Set<Nat>,Set<Rat>,Set<Complex>,Set<ExtReal>,Set<Bool>,Set<Text>,SetObject
 type-domain	FunctionEndpoint	Nat,Int,Rat,Real,ExtReal,Complex,Bool,Text
 type-callable	Function
 type-axes	Grid	2
@@ -77,14 +83,16 @@ rule	text	Expr	8	atom	value:Text	\text{@value}
 rule	symbol	Expr	4	lift	value:Name	-
 rule	pi	Expr	1	atom	-	\pi
 alias	pi	π
-rule	e	Expr	1	atom	-	e
+rule	e	Expr	1	atom	-	\mathrm{e}
+alias	e	e
 rule	phi	Expr	1	atom	-	\varphi
 alias	phi	\phi
 alias	phi	φ
 alias	phi	ϕ
 rule	euler_gamma	Expr	1	atom	-	\gamma
 alias	euler_gamma	γ
-rule	catalan	Expr	1	atom	-	G
+rule	catalan	Expr	1	atom	-	\mathrm{G}
+alias	catalan	G
 rule	infinity	Expr	1	atom	-	\infty
 alias	infinity	∞
 rule	imaginary	Expr	1	atom	-	\mathrm{i}
@@ -443,6 +451,21 @@ rule	exists_in	Stmt	2	atom	var:Name,domain:Expr,body:Stmt	\exists @var\in @domai
 alias	exists_in	\exists @var\in @domain:@body
 alias	exists_in	\exists @var\in @domain,@body
 alias	exists_in	\exists @var\in @domain @body
+
+# Schematic syntax: preserve omitted binders/arguments and the FV annotation.
+rule	forall_range	Stmt	2	atom	first:Name,last:Name,body:Stmt	\forall @first\cdots\forall @last\colon {@body}
+alias	forall_range	\forall @first\cdots\forall @last:@body
+alias	forall_range	\forall @first\cdots\forall @last @body
+rule	schema_phi	SchemaName	1	atom	-	\varphi
+rule	schema_argument	SchemaTerm	1	lift	value:Expr	-
+rule	schema_gap	SchemaTerm	1	atom	-	\dots
+alias	schema_gap	\ldots
+rule	schema_arguments	SchemaArgs	1	list	item:SchemaTerm	,
+rule	schema_predicate	SchemaPredicate	2	atom	name:SchemaName,args:SchemaArgs	@name(@args)
+rule	schema_statement	Stmt	1	lift	value:SchemaPredicate	-
+rule	schema_not_free	SchemaCondition	1	atom	var:Name,formula:SchemaName	@var\notin\operatorname{FV}(@formula)
+rule	schema_qualified	Stmt	1	led:1	statement:Stmt,condition:SchemaCondition	@statement\qquad (@condition)
+
 rule	system_items	Statements	1	list	item:Stmt	\\
 rule	system	Stmt	2	atom	rows:Statements	\left\{\begin{aligned}@rows\end{aligned}\right.
 alias	system	\begin{cases}@rows\end{cases}
@@ -615,6 +638,8 @@ typing	member	Bool	$a,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
 typing	not_member	Bool	$a,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
 typing	member	Bool	Function<$a,$b>,Set<Function<$a,$b>>	FunctionEndpoint($a),FunctionEndpoint($b)
 typing	not_member	Bool	Function<$a,$b>,Set<Function<$a,$b>>	FunctionEndpoint($a),FunctionEndpoint($b)
+typing	member	Bool	SetObject,SetObject
+typing	not_member	Bool	SetObject,SetObject
 typing	subset	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
 typing	subseteq	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($a,$b)
 typing	supset	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),subtype($b,$a)
@@ -629,6 +654,7 @@ typing	equation	Bool	Matrix<$a>,Matrix<$b>	Numeric($a),Numeric($b)
 typing	equation	Bool	Vector<$a>,Vector<$b>	Numeric($a),Numeric($b)
 typing	equation	Bool	Tensor<$a>,Tensor<$b>	Numeric($a),Numeric($b)
 typing	equation	Bool	Function<$a,$b>,Function<$a,$b>	FunctionEndpoint($a),FunctionEndpoint($b)
+typing	equation	Bool	SetObject,SetObject
 typing	neq	Bool	$a,$b	Numeric($a),Numeric($b),comparable($a,$b)
 typing	neq	Bool	Set<$a>,Set<$b>	SetElement($a),SetElement($b),comparable($a,$b)
 typing	neq	Bool	Bool,Bool
@@ -637,6 +663,7 @@ typing	neq	Bool	Matrix<$a>,Matrix<$b>	Numeric($a),Numeric($b)
 typing	neq	Bool	Vector<$a>,Vector<$b>	Numeric($a),Numeric($b)
 typing	neq	Bool	Tensor<$a>,Tensor<$b>	Numeric($a),Numeric($b)
 typing	neq	Bool	Function<$a,$b>,Function<$a,$b>	FunctionEndpoint($a),FunctionEndpoint($b)
+typing	neq	Bool	SetObject,SetObject
 type-shape	equation	-	m,n;m,n
 type-shape	equation	-	m;n	compatible(m,n)
 type-shape	neq	-	m,n;m,n
@@ -648,8 +675,8 @@ typing	gt	Comparison	$a	Ordered($a)
 typing	ge	Comparison	$a	Ordered($a)
 typing	forall	Bool	Identifier,Bool
 typing	exists	Bool	Identifier,Bool
-type-binding	forall	var	-	body	fixed:Real
-type-binding	exists	var	-	body	fixed:Real
+type-binding	forall	var	-	body	inferred:FreeValue
+type-binding	exists	var	-	body	inferred:FreeValue
 typing	forall_in	Bool	Identifier,Set<$a>,Bool	SetElement($a)
 typing	exists_in	Bool	Identifier,Set<$a>,Bool	SetElement($a)
 typing	forall_in	Bool	Identifier,Set<Function<$a,$b>>,Bool	FunctionEndpoint($a),FunctionEndpoint($b)
@@ -660,10 +687,10 @@ typing	binding_names	Identifiers	Identifier
 typing	binding_names.more	Identifiers	Identifier,Identifiers
 typing	forall_many	Bool	Identifier,Identifiers,Bool
 typing	exists_many	Bool	Identifier,Identifiers,Bool
-type-binding	forall_many	var	-	body	fixed:Real
-type-binding	forall_many	more	-	body	fixed:Real
-type-binding	exists_many	var	-	body	fixed:Real
-type-binding	exists_many	more	-	body	fixed:Real
+type-binding	forall_many	var	-	body	inferred:FreeValue
+type-binding	forall_many	more	-	body	inferred:FreeValue
+type-binding	exists_many	var	-	body	inferred:FreeValue
+type-binding	exists_many	more	-	body	inferred:FreeValue
 typing	forall_many_in	Bool	Identifier,Identifiers,Set<$a>,Bool	SetElement($a)
 typing	exists_many_in	Bool	Identifier,Identifiers,Set<$a>,Bool	SetElement($a)
 typing	forall_many_in	Bool	Identifier,Identifiers,Set<Function<$a,$b>>,Bool	FunctionEndpoint($a),FunctionEndpoint($b)
@@ -672,6 +699,22 @@ type-binding	forall_many_in	var	domain	body	element
 type-binding	forall_many_in	more	domain	body	element
 type-binding	exists_many_in	var	domain	body	element
 type-binding	exists_many_in	more	domain	body	element
+typing	forall_range	Bool	Identifier,Identifier,Bool
+type-binding	forall_range	first	-	body	inferred:FreeValue
+type-binding	forall_range	last	-	body	inferred:FreeValue
+
+typing	schema_phi	PredicateSymbol	-
+typing	schema_argument	SchemaArgument	SetObject
+typing	schema_gap	SchemaGap	-
+typing	schema_arguments	SchemaArguments	SchemaArgument
+typing	schema_arguments.more	SchemaArguments	SchemaArgument,SchemaArguments
+typing	schema_arguments.more	SchemaVariadicArguments	SchemaGap,SchemaArguments
+typing	schema_arguments.more	SchemaVariadicArguments	SchemaArgument,SchemaVariadicArguments
+typing	schema_predicate	Bool	PredicateSymbol,SchemaArguments
+typing	schema_predicate	Bool	PredicateSymbol,SchemaVariadicArguments
+typing	schema_statement	Bool	Bool
+typing	schema_not_free	SchemaSideCondition	Identifier,PredicateSymbol
+typing	schema_qualified	Bool	Bool,SchemaSideCondition
 
 typing	limit	$a	Identifier,$b,$a	Ordered($b),Numeric($a)
 typing	limitleft	$a	Identifier,$b,$a	Ordered($b),Numeric($a)
@@ -851,6 +894,7 @@ fence	forall_many	body	scope:8:0
 fence	exists_many	body	scope:8:0
 fence	forall_many_in	body	scope:8:0
 fence	exists_many_in	body	scope:8:0
+fence	forall_range	body	scope:8:0
 
 name	alpha	\alpha
 name	beta	\beta

@@ -576,6 +576,8 @@
       const domainIndex = domain === '-' ? -1 : r?.fields.findIndex(([name]) => name === domain) ?? -1;
       const bodyIndex = r?.fields.findIndex(([name]) => name === body) ?? -1;
       const fixed = /^fixed:([A-Z][A-Za-z0-9]*)$/.exec(sourceType);
+      const inferred = /^inferred:([A-Z][A-Za-z0-9]*)$/.exec(sourceType);
+      const types = fixed && typeSet.has(fixed[1]) ? [fixed[1]] : typeDomains.get(inferred?.[1]);
       const variableSort = r?.fields[variableIndex]?.[1], list = lists.get(variableSort);
       const nameRule = nameRuleFor(list ? list.one.fields[0][1] : variableSort);
       const nameTypes = list && new Set(list.one.typings.map(t => t.output));
@@ -585,11 +587,11 @@
         r.typings.every(({ inputs }) => list ? nameTypes.has(inputs[variableIndex]) : inputs[variableIndex] === nameRule.typings[0].output) &&
         bodyIndex >= 0 && bodyIndex !== variableIndex &&
         (sourceType === 'element' ? domainIndex >= 0 && domainIndex !== variableIndex && domainIndex !== bodyIndex :
-          fixed && typeSet.has(fixed[1]) && domain === '-'), `Invalid type binding for ${id}`);
-      const sets = !fixed && [...new Set(r.typings.map(t => t.inputs[domainIndex]))];
+          types?.length && domain === '-'), `Invalid type binding for ${id}`);
+      const sets = sourceType === 'element' && [...new Set(r.typings.map(t => t.inputs[domainIndex]))];
       if (sets) check(sets.every(type => elements.has(type)), `Binding domain must be a typed set for ${id}`);
       (r.typeBinding ??= { bodyIndex, variables: [] }).variables.push({
-        index: variableIndex, domainIndex, fixedType: fixed?.[1] ?? null, list: Boolean(list),
+        index: variableIndex, domainIndex, types, list: Boolean(list),
         elements: sets && sets.map(type => [type, elements.get(type)]),
       });
     }
@@ -597,8 +599,6 @@
       const { variables } = r.typeBinding;
       const slots = new Set(variables.map(v => v.index));
       check(variables.every(v => !slots.has(v.domainIndex)), `Invalid type binding domain for ${r.id}`);
-      for (const typing of r.typings)
-        typing.boundTypes = variables.map(v => v.fixedType ?? elements.get(typing.inputs[v.domainIndex]));
     }
     const axisCache = new Map();
     function axesOf(type) {
@@ -670,9 +670,11 @@
         `Invalid inferred axis for ${id}`);
       rule.inferredAxis = { source, output };
     }
-    for (const r of rules.values()) for (const typing of r.typings) {
-      check(!axesOf(typing.output) || typing.shapeRule, `Missing shape signature for ${r.id}: ${typing.output}`);
-      check(!typing.boundTypes?.some(axesOf), `Bound shapes are not declared for ${r.id}`);
+    for (const r of rules.values()) {
+      for (const typing of r.typings)
+        check(!axesOf(typing.output) || typing.shapeRule, `Missing shape signature for ${r.id}: ${typing.output}`);
+      for (const v of r.typeBinding?.variables ?? [])
+        check(!(v.types ?? v.elements.map(([, type]) => type)).some(axesOf), `Bound shapes are not declared for ${r.id}`);
     }
     for (const [kind, id, a, b, c, output] of inferenceSpecs) {
       const r = rules.get(id);
@@ -792,6 +794,10 @@
     for (const s of sorts.keys()) visit(s);
 
     const node = (r, children = [], value = '', rows = 0, cols = 0) => ({ r, children, value, rows, cols });
+    function* boundNames(t, list) {
+      for (let item = t; item; item = list ? item.children[1] : null)
+        yield (list ? item.children[0] : item).value;
+    }
     const letter = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
     const digit = '0123456789';
     const literal = r => r.kind === 'name' || r.kind === 'number' || r.kind === 'text';
@@ -1041,14 +1047,12 @@
           const { bodyIndex, variables } = r.typeBinding;
           const local = new Map(scope), introduced = new Set();
           for (const v of variables) {
-            const child = t.children[v.index];
-            const domain = !v.fixedType && (children[v.domainIndex] ??= visit(t.children[v.domainIndex], scope));
+            const domain = !v.types && (children[v.domainIndex] ??= visit(t.children[v.domainIndex], scope));
             const rows = domain && v.elements.filter(([set]) => initial[domain.id].has(set));
             if (domain) requireType(rows.length, ` in ${r.id}`);
-            const types = v.fixedType ? [v.fixedType] : rows.map(([, type]) => type);
-            for (let item = child; item; item = v.list ? item.children[1] : null) {
+            const types = v.types ?? rows.map(([, type]) => type);
+            for (const name of boundNames(t.children[v.index], v.list)) {
               spend();
-              const name = (v.list ? item.children[0] : item).value;
               requireType(!introduced.has(name), `: repeated bound name ${name}`);
               introduced.add(name);
               const id = variable(types);
@@ -1219,6 +1223,8 @@
     const nameSuffixRx = /^[A-Za-z0-9]+$/;
     const scriptedNameRx = /^([A-Za-z][A-Za-z0-9]*)_([A-Za-z0-9]+)$/;
     const numRx = /^[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
+    const shadowable = new Set(sorts.get(roots[0]).flatMap(r => r.fields.length ? [] :
+      r.spellings.flatMap(p => p.length === 1 && varRx.test(p[0]) ? p : [])));
     function parseTree(input) {
       guard(input.length <= limits.inputChars, 'input characters');
       const ts = tokens(input, chunk => chunk.replace(/\\(?:,|;|!)\s*d(?=[A-Za-z])/g, () => '\\diff ')
@@ -1227,8 +1233,10 @@
           (_, head, a, b) => `\\${head}{\\diff ${a}}{\\diff ${b}}`)
         .replace(/−/g, '-'));
       guard(ts.length <= limits.tokens, 'input tokens');
+      const trailingBreak = ts.at(-1) === '\\\\';
+      if (trailingBreak) ts.pop();
       let pos = 0, furthest = 0, steps = 0, depth = 0;
-      const cache = new Map(), empty = new Set();
+      const cache = new Map(), empty = new Set(), shadows = [];
       const bareDifferential = () => /^d[A-Za-z]$/.test(ts[pos] ?? '');
       const stopped = stop => stop.has(ts[pos]) || stop.has('\\diff') && bareDifferential();
       const miss = () => { furthest = Math.max(furthest, pos); throw mismatch; };
@@ -1293,11 +1301,19 @@
             }
           }
           if (!t.startsWith('@')) { need(t); continue; }
-          const name = t.slice(1), s = r.fields.find(f => f[0] === name)[1];
+          const name = t.slice(1), index = r.fields.findIndex(f => f[0] === name), s = r.fields[index][1];
           const last = i === p.length - 1, beforeScope = scoped && i === p.length - 2;
           const min = last ? (scoped || r.prec + (r.kind === 'led' && !r.right ? 1 : 0)) :
             (!beforeScope && p[i + 1].startsWith('@') ? 101 : 0);
-          const value = read(s, min, stopAt(p, i, stop), last ? juxtapose : !beforeScope);
+          const mark = shadows.length;
+          let value;
+          try {
+            // A bare constant spelling can be shadowed in the body, but not in its own binder's domain.
+            if (r.typeBinding?.bodyIndex === index) for (const v of r.typeBinding.variables)
+              for (const name of boundNames(values.get(r.fields[v.index][0]), v.list))
+                if (shadowable.has(name) && !shadows.includes(name)) shadows.push(name);
+            value = read(s, min, stopAt(p, i, stop), last ? juxtapose : !beforeScope);
+          } finally { shadows.length = mark; }
           if (values.has(name) && JSON.stringify(shape(value)) !== JSON.stringify(shape(values.get(name)))) miss();
           values.set(name, value);
         }
@@ -1345,7 +1361,7 @@
         // Try distinctive heads before patterns starting with another type.
         for (const cold of [false, true]) for (const r of [...rs, ...(views.get(s) ?? [])]) if (r.kind === 'atom' || !cold && r.kind === 'led') for (const p of r.spellings) {
           if (p[0].startsWith('@') !== cold || (!cold && ts[pos] !== p[0])) continue;
-          if (labeled && p.length === 1) continue;
+          if (p.length === 1 && (labeled || s === roots[0] && shadows.includes(base))) continue;
           const t = attempt(() => pattern(r, p, stop, juxtapose));
           if (t) return t;
         }
@@ -1386,7 +1402,7 @@
       function read(s, min, stop, juxtapose = true) {
         guard(++steps <= limits.parseSteps, 'parser work');
         guard(++depth <= limits.depth, 'parser nesting');
-        const key = JSON.stringify([s, pos, min, juxtapose, ...stop]);
+        const key = JSON.stringify([s, pos, min, juxtapose, shadows, ...stop]);
         try {
           if (cache.has(key)) {
             const entry = cache.get(key);
@@ -1402,7 +1418,7 @@
           return t;
         } finally { depth--; }
       }
-      for (const s of [...roots].reverse()) {
+      for (const s of trailingBreak ? [roots[1]] : [...roots].reverse()) {
         const t = attempt(() => { const t = read(s, 0, empty); if (pos !== ts.length || !rootSyntax(t.r)) miss(); return t; });
         if (t) return t;
       }
