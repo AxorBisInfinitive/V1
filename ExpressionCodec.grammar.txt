@@ -17,7 +17,7 @@ index-text	text	1025
 # type-shape	rule	result axes or grid:join	slot axes separated by ;	optional compatibility constraints
 # Axes: - has no dimensions, ? is unknown, a repeated name must match exactly.
 # Output sum(a,b) adds known axis sizes (or yields unknown).
-# type-binding	rule	variable-slot	domain-slot|-	body-slot	domain|element|element-or-fixed:TYPE|fixed:TYPE|inferred:DOMAIN
+# type-binding	rule	variable-slot	domain-slot|-	body-slot	domain|element|element-or-fixed:TYPE|fixed:TYPE|inferred:DOMAIN|same-as
 # A variable slot holds a name or a list of names. All names in a rule must differ.
 # type-reference	rule	identifier-slot
 # Inference analysis: domain order defines the deterministic witness preference.
@@ -122,6 +122,8 @@ rule	pow	Expr	1	led:60:right	a:Expr,b:Expr	@a^{@b}
 alias	pow	@a^@b
 rule	subscript	Expr	1	led:65	a:Expr,b:Expr	@a_{@b}
 alias	subscript	@a_@b
+rule	function_subscript	Expr	1	led:65	function:Expr,index:Expr	@function_{@index}
+alias	function_subscript	\operatorname{at}(@function,@index)
 rule	pos	Expr	2	atom:40	value:Expr	+{@value}	+@value
 alias	pos	+@value
 rule	neg	Expr	2	atom:40	value:Expr	-{@value}	-@value
@@ -136,11 +138,17 @@ rule	ceil	Expr	2	atom	value:Expr	\lceil @value\rceil
 rule	conjugate	Expr	2	atom	value:Expr	\overline{@value}
 rule	repeat_decimal	Expr	2	led:66	whole:Expr,repeat:Expr	@whole.\overline{@repeat}
 rule	user_call	Expr	2	atom	f:Name,args:Args	@f(@args)
+rule	apply	Expr	2	atom	function:Expr,argument:Expr	\operatorname{apply}(@function,@argument)
+rule	compose	Expr	1	led:30	outer:Expr,inner:Expr	@outer\circ @inner
+rule	lambda	Expr	2	atom	var:Name,domain:Expr,body:Expr	\lambda @var\in @domain\mapsto {@body}
+alias	lambda	\lambda @var\in @domain.\,@body
 rule	arguments	Args	1	list	item:Expr	,
 
 # Elementary and special functions
 call	exp	Expr	2	\exp	x:Expr
-call	ln	Expr	2	\ln	x:Expr
+rule	ln	Expr	2	atom:40	x:Expr	\ln(@x)
+alias	ln	\ln{@x}
+alias	ln	\ln @x
 rule	log	Expr	1	atom	base:Expr,x:Expr	\log_{@base}(@x)
 alias	log	\log_@base @x
 call	log_default	Expr	2	\log	x:Expr
@@ -256,14 +264,18 @@ rule	limsup	Expr	2	atom	var:Name,target:Expr,body:Expr	\limsup_{@var\to @target}
 alias	limsup	\limsup_{@var\to @target}@body
 rule	liminf	Expr	2	atom	var:Name,target:Expr,body:Expr	\liminf_{@var\to @target}{@body}
 alias	liminf	\liminf_{@var\to @target}@body
+rule	sequence	Expr	2	atom	var:Name,body:Expr	\left(@body\right)_{@var\in\mathbb{N}}
 rule	sum	Expr	2	atom	index:Name,lo:Expr,hi:Expr,body:Expr	\sum_{@index=@lo}^{@hi}{@body}
 alias	sum	\sum_{@index=@lo}^{@hi}@body
-rule	sum_in	Expr	2	atom	index:Name,domain:Expr,body:Expr	\sum_{@index\in @domain}{@body}
-alias	sum_in	\sum_{@index\in @domain}@body
-rule	sum_condition	Expr	2	atom	condition:Stmt,body:Expr	\sum_{@condition}{@body}	\sum_{{@condition}}{@body}
-alias	sum_condition	\sum_{@condition}@body
 rule	product	Expr	2	atom	index:Name,lo:Expr,hi:Expr,body:Expr	\prod_{@index=@lo}^{@hi}{@body}
 alias	product	\prod_{@index=@lo}^{@hi}@body
+rule	sum_in	Expr	2	atom	index:Name,domain:Expr,body:Expr	\sum_{@index\in @domain}{@body}
+alias	sum_in	\sum_{@index\in @domain}@body
+rule	product_in	Expr	2	atom	index:Name,domain:Expr,body:Expr	\prod_{@index\in @domain}{@body}
+alias	product_in	\prod_{@index\in @domain}@body
+rule	sequence_limit	Expr	2	atom	domain:Expr,var:Name,body:Expr	\lim_{@domain\ni @var\to\infty}{@body}
+rule	sum_condition	Expr	2	atom	condition:Stmt,body:Expr	\sum_{@condition}{@body}	\sum_{{@condition}}{@body}
+alias	sum_condition	\sum_{@condition}@body
 rule	integral	Expr	2	atom	body:Expr,var:Name	\int {@body}\diff @var	\int {@body}\,\mathrm{d}@var
 alias	integral	\int @body\diff @var
 rule	integral_bounds	Expr	2	atom	lo:Expr,hi:Expr,body:Expr,var:Name	\int_{@lo}^{@hi}{@body}\diff @var	\int_{@lo}^{@hi}{@body}\,\mathrm{d}@var
@@ -521,6 +533,12 @@ rule	bounded_eventually	Stmt	2	atom:8	lo:Expr,hi:Expr,body:Stmt	\Diamond_{[@lo,@
 alias	bounded_eventually	\Diamond_{[@lo,@hi]}@body
 rule	bigwedge_in	Stmt	2	atom:8	index:Name,domain:Expr,body:Stmt	\bigwedge_{@index\in @domain}{@body}
 alias	bigwedge_in	\bigwedge_{@index\in @domain}@body
+rule	bigvee_in	Stmt	2	atom:8	index:Name,domain:Expr,body:Stmt	\bigvee_{@index\in @domain}{@body}
+alias	bigvee_in	\bigvee_{@index\in @domain}@body
+rule	big_union	Expr	2	atom	index:Name,domain:Expr,body:Expr	\bigcup_{@index\in @domain}{@body}
+alias	big_union	\bigcup_{@index\in @domain}@body
+rule	big_intersection	Expr	2	atom	index:Name,domain:Expr,body:Expr	\bigcap_{@index\in @domain}{@body}
+alias	big_intersection	\bigcap_{@index\in @domain}@body
 rule	satisfaction	Stmt	1	led:10	world:Expr,body:Stmt	@world\models @body
 rule	statement_definition	Stmt	1	led:2	left:Name,right:Stmt	@left\mathrel{\equiv}{@right}
 alias	statement_definition	@left\equiv @right
@@ -666,6 +684,10 @@ typing	arguments.more	Args<join($a,$b)>	$a,Args<$b>	Value($a),Value($b),comparab
 typing	user_call	$a	Identifier,Args<$a>	Value($a)
 infer-call	user_call	f	args	FreeValue
 infer-call-overload	user_call	out
+typing	apply	$b	Function<$a,$b>,$c	FunctionEndpoint($a),FunctionEndpoint($b),subtype($c,$a)
+typing	compose	Function<$a,$c>	Function<$b,$c>,Function<$a,$b>	FunctionEndpoint($a),FunctionEndpoint($b),FunctionEndpoint($c)
+typing	lambda	Function<$a,$b>	Identifier,Set<$a>,$b	FunctionEndpoint($a),FunctionEndpoint($b)
+type-binding	lambda	var	domain	body	element
 type-shape	arguments	m,n	m,n
 type-shape	arguments	n	n
 type-shape	arguments.more	m,n	m,n;m,n
@@ -802,6 +824,15 @@ typing	bounded_eventually	Bool	$a,$b,Bool	Ordered($a),Ordered($b)
 typing	bigwedge_in	Bool	Identifier,Set<$a>,Bool	SetElement($a)
 typing	bigwedge_in	Bool	Identifier,SetObject,Bool
 type-binding	bigwedge_in	index	domain	body	element-or-fixed:SetObject
+typing	bigvee_in	Bool	Identifier,Set<$a>,Bool	SetElement($a)
+typing	bigvee_in	Bool	Identifier,SetObject,Bool
+type-binding	bigvee_in	index	domain	body	element-or-fixed:SetObject
+typing	big_union	Set<$a>	Identifier,Set<$b>,Set<$a>	SetElement($b),SetElement($a)
+typing	big_union	SetObject	Identifier,SetObject,SetObject
+type-binding	big_union	index	domain	body	element-or-fixed:SetObject
+typing	big_intersection	Set<$a>	Identifier,Set<$b>,Set<$a>	SetElement($b),SetElement($a)
+typing	big_intersection	SetObject	Identifier,SetObject,SetObject
+type-binding	big_intersection	index	domain	body	element-or-fixed:SetObject
 typing	satisfaction	Bool	SetObject,Bool
 typing	statement_definition	Bool	Identifier,Bool
 typing	probability_measure	Real	Identifiers,Identifier,Identifier,Identifier,Bool
@@ -829,12 +860,20 @@ type-binding	limitleft	var	-	body	fixed:Real
 type-binding	limitright	var	-	body	fixed:Real
 type-binding	limsup	var	-	body	fixed:Real
 type-binding	liminf	var	-	body	fixed:Real
+typing	sequence	Function<Nat,$a>	Identifier,$a	FunctionEndpoint($a)
+type-binding	sequence	var	-	body	fixed:Nat
 typing	sum	$a	Identifier,$b,$c,$a	Integral($b),Integral($c),Numeric($a)
+typing	sum	analytic($a)	Identifier,$b,ExtReal,$a	Integral($b),Numeric($a)
 typing	sum_in	$a	Identifier,Set<$b>,$a	Integral($b),Numeric($a)
 typing	product	$a	Identifier,$b,$c,$a	Integral($b),Integral($c),Numeric($a)
-type-binding	sum	index	-	body	fixed:Int
+typing	product	analytic($a)	Identifier,$b,ExtReal,$a	Integral($b),Numeric($a)
+typing	product_in	$a	Identifier,Set<$b>,$a	Integral($b),Numeric($a)
+typing	sequence_limit	analytic($a)	Set<Nat>,Identifier,$a	Numeric($a)
+type-binding	sequence_limit	var	domain	body	element
+type-binding	sum	index	lo	body	same-as
 type-binding	sum_in	index	domain	body	element
-type-binding	product	index	-	body	fixed:Int
+type-binding	product	index	lo	body	same-as
+type-binding	product_in	index	domain	body	element
 typing	sum_condition	$a	Bool,$a	Numeric($a)
 typing	integral	analytic($a)	$a,Identifier	Numeric($a)
 typing	integral_bounds	analytic($a)	$b,$c,$a,Identifier	Ordered($b),Ordered($c),Numeric($a)
@@ -919,6 +958,7 @@ typing	text_value	Text	-
 typing	repeat_decimal	Rat	$a,$b	Integral($a),Integral($b)
 typing	subscript	element($a)	$a,$i	Indexable($a),Integral($i)
 type-shape	subscript	n	m,n;-
+typing	function_subscript	$a	Function<Nat,$a>,Nat	FunctionEndpoint($a)
 typing	divides	Bool	$a,$b	Integral($a),Integral($b)
 typing	congruence_mod	Bool	$a,$b,$m	Integral($a),Integral($b),Integral($m)
 typing	congruent	Bool	$a,$b	Integral($a),Integral($b)

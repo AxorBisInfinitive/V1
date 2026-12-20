@@ -44,14 +44,13 @@
 
     .entry {
       --side: calc(var(--gutter) * var(--scale));
-      --entry-limit: calc(100% - 2 * var(--side));
       --input-start: calc(14px * var(--scale));
       --input-end: calc(var(--input-start) + 1ch);
       position: absolute;
       inset: calc(var(--top) * var(--scale)) var(--side) auto;
       inline-size: max-content;
-      min-inline-size: min(var(--entry-limit), calc(88px * var(--scale)));
-      max-inline-size: var(--entry-limit);
+      min-inline-size: calc(88px * var(--scale));
+      max-inline-size: none;
       block-size: calc(46px * var(--scale));
       margin-inline: auto;
       font: calc(18px * var(--scale))/1 ui-monospace, Consolas, monospace;

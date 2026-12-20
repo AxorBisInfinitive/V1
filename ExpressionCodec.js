@@ -597,6 +597,7 @@
       const fixed = /^fixed:([A-Z][A-Za-z0-9]*)$/.exec(sourceType);
       const inferred = /^inferred:([A-Z][A-Za-z0-9]*)$/.exec(sourceType);
       const elementOrFixed = /^element-or-fixed:([A-Z][A-Za-z0-9]*)$/.exec(sourceType);
+      const sameAs = sourceType === 'same-as';
       const fromDomain = sourceType === 'domain' || sourceType === 'element' || elementOrFixed;
       const types = fixed && typeSet.has(fixed[1]) ? [fixed[1]] : typeDomains.get(inferred?.[1]);
       const variableSort = r?.fields[variableIndex]?.[1], list = lists.get(variableSort);
@@ -609,13 +610,15 @@
         bodyIndex >= 0 && bodyIndex !== variableIndex &&
         (fromDomain ?
           domainIndex >= 0 && domainIndex !== variableIndex && domainIndex !== bodyIndex :
-          types?.length && domain === '-'), `Invalid type binding for ${id}`);
+          sameAs ?
+            domainIndex >= 0 && domainIndex !== variableIndex && domainIndex !== bodyIndex :
+            types?.length && domain === '-'), `Invalid type binding for ${id}`);
       const domains = fromDomain && [...new Set(r.typings.map(t => t.inputs[domainIndex]))];
       if (domains && sourceType !== 'domain')
         check(domains.every(type => elements.has(type) || type === elementOrFixed?.[1]),
         `Binding domain must be a typed set for ${id}`);
       (r.typeBinding ??= { bodyIndex, variables: [] }).variables.push({
-        index: variableIndex, domainIndex, types, list: Boolean(list),
+        index: variableIndex, domainIndex, types, sameAs, list: Boolean(list),
         elements: domains && domains.map(type => [type, sourceType === 'domain' ? type : elements.get(type) ?? elementOrFixed?.[1]]),
       });
     }
@@ -698,7 +701,8 @@
       for (const typing of r.typings)
         check(!axesOf(typing.output) || typing.shapeRule, `Missing shape signature for ${r.id}: ${typing.output}`);
       for (const v of r.typeBinding?.variables ?? [])
-        check(!(v.types ?? v.elements.map(([, type]) => type)).some(axesOf), `Bound shapes are not declared for ${r.id}`);
+        check(!(v.types ?? v.elements?.map(([, type]) => type) ?? []).some(axesOf),
+          `Bound shapes are not declared for ${r.id}`);
     }
     for (const [type, argument] of predicateViews)
       check(typeSet.has(type) && typeSet.has(argument) && !axesOf(type) && !axesOf(argument), `Invalid predicate view ${type}`);
@@ -1112,15 +1116,16 @@
           const { bodyIndex, variables } = r.typeBinding;
           const local = new Map(scope), introduced = new Set();
           for (const v of variables) {
-            const domain = !v.types && (children[v.domainIndex] ??= visit(t.children[v.domainIndex], scope));
-            const rows = domain && v.elements.filter(([set]) => initial[domain.id].has(set));
+            const source = !v.types && (children[v.domainIndex] ??= visit(t.children[v.domainIndex], scope));
+            const domain = !v.sameAs && source;
+            const rows = domain ? v.elements.filter(([set]) => initial[domain.id].has(set)) : null;
             if (domain) requireType(rows.length, ` in ${r.id}`);
-            const types = v.types ?? rows.map(([, type]) => type);
+            const types = v.types ?? rows?.map(([, type]) => type);
             for (const name of boundNames(t.children[v.index], v.list)) {
               spend();
               requireType(!introduced.has(name), `: repeated bound name ${name}`);
               introduced.add(name);
-              const id = variable(types);
+              const id = v.sameAs ? source.id : variable(types);
               if (domain) relation(`domain of ${name}`, [domain.id, id], rows);
               local.set(name, id);
             }
@@ -1311,7 +1316,7 @@
       const trailingBreak = ts.at(-1) === '\\\\';
       if (trailingBreak) ts.pop();
       let pos = 0, furthest = 0, steps = 0, depth = 0;
-      const cache = new Map(), empty = new Set(), shadows = [];
+      const cache = new Map(), empty = new Set(), shadows = [], callableScopes = [new Set()];
       const bareDifferential = () => /^d[A-Za-z]$/.test(ts[pos] ?? '');
       const stopped = stop => stop.has(ts[pos]) || stop.has('\\diff') && bareDifferential();
       const miss = () => { furthest = Math.max(furthest, pos); throw mismatch; };
@@ -1330,6 +1335,19 @@
         const label = ts[index];
         return nameSuffixRx.test(sign + (label ?? '')) && (!group || ts[index + 1] === '}') ?
           { label: sign + label, end: index + (group ? 2 : 1) } : null;
+      }
+      function isFunctionSet(tree) {
+        if (!tree) return false;
+        try {
+          const type = inferTree(tree).type;
+          if (!type.startsWith('Set<') || !type.endsWith('>')) return false;
+          const [element] = typeArgs(type, '<', '>');
+          const open = element.indexOf('<');
+          return callableConstructors.has(open < 0 ? element : element.slice(0, open));
+        } catch (error) {
+          if (error instanceof TypeConflict) return false;
+          throw error;
+        }
       }
       const letterNode = (r, stop) => {
         const style = stylesByToken.get(ts[pos]);
@@ -1401,15 +1419,31 @@
             p[i + 1] === '(' && p[i + 2] === '@' + r.fields[r.typeBinding.bodyIndex][0];
           const min = last ? (scoped || r.prec + (r.kind === 'led' && !r.right ? 1 : 0)) :
             (!beforeScope && p[i + 1].startsWith('@') ? 101 : 0);
-          const mark = shadows.length;
+          const mark = shadows.length, callableMark = callableScopes.length;
           let value;
           try {
             // A bare constant spelling can be shadowed in the body, but not in its own binder's domain.
-            if (r.typeBinding?.bodyIndex === index) for (const v of r.typeBinding.variables)
-              for (const name of boundNames(values.get(r.fields[v.index][0]), v.list))
+            if (r.typeBinding?.bodyIndex === index) {
+              const names = new Set(callableScopes.at(-1));
+              for (const v of r.typeBinding.variables) {
+                const bound = values.get(r.fields[v.index][0]);
+                const source = v.domainIndex < 0 ? null : values.get(r.fields[v.domainIndex][0]);
+                const functionValue = v.sameAs ? false : isFunctionSet(source);
+                for (const name of boundNames(bound, v.list)) {
+                  names.delete(name);
+                  if (functionValue) names.add(name);
+                }
+              }
+              callableScopes.push(names);
+              for (const v of r.typeBinding.variables)
+                for (const name of boundNames(values.get(r.fields[v.index][0]), v.list))
                 if (shadowNames.has(name) && !shadows.includes(name)) shadows.push(name);
+            }
             value = read(s, min, stopAt(p, i, stop), last ? juxtapose : !beforeScope && !parenthesizedBody);
-          } finally { shadows.length = mark; }
+          } finally {
+            shadows.length = mark;
+            callableScopes.length = callableMark;
+          }
           if (values.has(name) && JSON.stringify(shape(value)) !== JSON.stringify(shape(values.get(name)))) miss();
           values.set(name, value);
         }
@@ -1420,6 +1454,25 @@
       }
       function lead(s, stop, min, juxtapose) {
         const rs = sorts.get(s);
+        if (s === roots[0] && callableScopes.at(-1).size && !stop.has('_')) {
+          const value = attempt(() => {
+            const subscript = rules.get('function_subscript');
+            if (!subscript) return miss();
+            const start = pos;
+            const base = attempt(() => read(subscript.fields[0][1], 0, new Set([...stop, '_']), false));
+            const name = base?.r.id === 'symbol' ? base.children[0].value : null;
+            if (!base || !callableScopes.at(-1).has(name) || !take('_')) {
+              pos = start;
+              return miss();
+            }
+            const grouped = take('{');
+            const index = read(subscript.fields[1][1], grouped ? 0 : 101,
+              grouped ? new Set([...stop, '}']) : stop, grouped);
+            if (grouped) need('}');
+            return node(subscript, [base, index]);
+          });
+          if (value) return value;
+        }
         if (lists.has(s)) {
           const { one, more, sep } = lists.get(s), items = [];
           const target = one.fields[0][1], end = new Set(stop);
@@ -1503,7 +1556,7 @@
       function read(s, min, stop, juxtapose = true) {
         guard(++steps <= limits.parseSteps, 'parser work');
         guard(++depth <= limits.depth, 'parser nesting');
-        const key = JSON.stringify([s, pos, min, juxtapose, shadows, ...stop]);
+        const key = JSON.stringify([s, pos, min, juxtapose, shadows, [...callableScopes.at(-1)], ...stop]);
         try {
           if (cache.has(key)) {
             const entry = cache.get(key);
@@ -1577,7 +1630,7 @@
       const left = parent.kind === 'led' && parent.output[0] === slot;
       const right = (parent.kind === 'led' || prefix(parent)) && parent.output.at(-1) === slot;
       if (!left && !right) return false;
-      if (left && leftMark(parent) === '_' && r.kind === 'name') return true;
+      if (left && leftMark(parent) === '_' && r.kind === 'name' && parent.id !== 'function_subscript') return true;
       if (left && ((script(leftMark(parent)) && endsInScript(r)) ||
         (leftMark(parent) === '!' && leftMark(r) === '!'))) return true;
       if (prefix(parent) && prefix(r)) return true;
