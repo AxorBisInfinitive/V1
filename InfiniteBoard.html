@@ -338,6 +338,7 @@ function world(x,y) {
   return {x:addWrapped(cx,(x-W/2)/z),y:addWrapped(cy,(y-H/2)/z)};
 }
 const debugPanel=document.querySelector('#debug-panel');
+const DEBUG_VISIBILITY_KEY='InfiniteBoard.debugVisible';
 let debugPointer=null,debugFrame=0,lastVisible=0,lastRenderMs=null;
 function updateDebug() {
   if(debugPanel.hidden) return;
@@ -389,15 +390,21 @@ window.addEventListener('pointerout',e=>{
   if(e.relatedTarget===null){debugPointer=null;scheduleDebug();}
 },{passive:true});
 window.addEventListener('blur',()=>{debugPointer=null;scheduleDebug();});
+function setDebugVisible(visible) {
+  debugPanel.hidden=!visible;
+  if(visible)updateDebug();
+  else {
+    if(debugFrame)cancelAnimationFrame(debugFrame);
+    debugFrame=0;
+  }
+}
 window.addEventListener('keydown',e=>{
   if(e.key.toLowerCase()!=='v'||e.repeat||e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey||editing) return;
   if(e.target?.closest?.('input,textarea,select,[contenteditable]')) return;
   e.preventDefault();
-  debugPanel.hidden=!debugPanel.hidden;
-  if(debugPanel.hidden) {
-    if(debugFrame) cancelAnimationFrame(debugFrame);
-    debugFrame=0;
-  } else updateDebug();
+  const visible=debugPanel.hidden;
+  setDebugVisible(visible);
+  try { localStorage.setItem(DEBUG_VISIBILITY_KEY,visible?'1':'0'); } catch {}
 });
 function invalidate() { if (!frame) frame = requestAnimationFrame(render); }
 function resize() {
@@ -1181,6 +1188,9 @@ canvas.addEventListener('wheel', e=>{
   invalidate();
 },{passive:false});
 window.addEventListener('resize',resize); resize();
+let debugWasVisible=false;
+try { debugWasVisible=localStorage.getItem(DEBUG_VISIBILITY_KEY)==='1'; } catch {}
+setDebugVisible(debugWasVisible);
 </script>
 </body>
 </html>
