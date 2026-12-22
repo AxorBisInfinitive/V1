@@ -1,0 +1,1101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Infinite Board</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; color: #eee; font: 13px system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+  canvas.panning { cursor: grabbing; }
+  #text-editor { position: fixed; z-index: 2; min-width: 0; padding: 4px 6px; outline: none; border: 1px solid #777; border-radius: 5px; background: #151515; color: #fff; font: 24px system-ui, sans-serif; }
+  #text-editor[hidden] { display: none; }
+  #controls { position: fixed; top: 16px; left: 16px; user-select: none; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .toolbar { display: flex; gap: 8px; }
+  .tool-button { display: grid; place-items: center; width: 38px; height: 38px; background: #151515; border: 1px solid #333; border-radius: 9px; }
+  .tool-button:hover, .tool-button[aria-expanded="true"] { background: #262626; border-color: #555; }
+  #swatch { width: 17px; height: 17px; border-radius: 50%; background: #fff; border: 1px solid #888; }
+  .panel { width: 242px; margin-top: 8px; padding: 16px; border: 1px solid #333; border-radius: 12px; background: #151515; box-shadow: 0 8px 30px #0008; }
+  .panel[hidden] { display: none; }
+  .channel { display: grid; grid-template-columns: 14px 1fr 38px; align-items: center; gap: 10px; margin: 12px 0; }
+  .channel:first-child { margin-top: 0; } .channel:last-child { margin-bottom: 0; }
+  input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+  input[type=number] { appearance: textfield; width: 100%; text-align: center; background: #222; color: #eee; border: 1px solid #3a3a3a; border-radius: 5px; padding: 5px 0; font: inherit; }
+  input::-webkit-inner-spin-button, input::-webkit-outer-spin-button { appearance: none; }
+  #hex { width: 100%; background: #222; color: #eee; border: 1px solid #3a3a3a; border-radius: 5px; padding: 7px 8px; font: 13px ui-monospace, monospace; }
+  #hex[aria-invalid="true"] { border-color: #e66; }
+  .hex-row { display: grid; grid-template-columns: 34px 1fr; align-items: center; gap: 10px; margin-top: 12px; }
+  .width-row { display: grid; grid-template-columns: 1fr 56px; gap: 10px; align-items: center; margin: 10px 0 15px; }
+  .follow-row { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .follow-row input { accent-color: #888; margin: 0; }
+  #width-preview { width: 19px; height: 19px; display: grid; place-items: center; overflow: hidden; }
+  #width-preview span { display: block; width: 19px; height: 2.6px; border-radius: 999px; background: #fff; }
+  #preview { height: 3px; margin-bottom: 16px; background: #fff; border-radius: 2px; }
+  #debug-panel { position: fixed; left: 8px; bottom: 8px; z-index: 1; margin: 0; padding: 5px 7px; background: rgba(48,48,48,.78); color: #fff; font: 12px/1.35 ui-monospace, Consolas, monospace; white-space: pre; pointer-events: none; user-select: none; }
+  #debug-panel[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="board" aria-label="无限画板"></canvas>
+<pre id="debug-panel" aria-label="调试信息" hidden></pre>
+<input id="text-editor" type="text" autocomplete="off" spellcheck="false" aria-label="画布文字" hidden>
+<div id="controls">
+  <div class="toolbar">
+    <button class="tool-button" id="toggle" title="画笔颜色" aria-label="画笔颜色" aria-controls="panel" aria-expanded="false"><span id="swatch"></span></button>
+    <button class="tool-button" id="width-toggle" title="画笔粗细" aria-label="画笔粗细" aria-controls="width-panel" aria-expanded="false"><span id="width-preview"><span></span></span></button>
+  </div>
+  <div class="panel" id="panel" hidden>
+    <div id="preview"></div>
+    <label class="channel" style="--accent:#f66">R<input type="range" min="0" max="255" value="255" aria-label="Red"><input type="number" min="0" max="255" value="255" aria-label="Red value"></label>
+    <label class="channel" style="--accent:#6d6">G<input type="range" min="0" max="255" value="255" aria-label="Green"><input type="number" min="0" max="255" value="255" aria-label="Green value"></label>
+    <label class="channel" style="--accent:#69f">B<input type="range" min="0" max="255" value="255" aria-label="Blue"><input type="number" min="0" max="255" value="255" aria-label="Blue value"></label>
+    <label class="hex-row">HEX<input id="hex" type="text" value="#FFFFFF" maxlength="7" spellcheck="false" autocomplete="off" aria-label="HEX color"></label>
+  </div>
+  <div class="panel" id="width-panel" hidden>
+    <label for="width-range">画笔粗细 <span id="width-unit" style="color:#999">px</span></label>
+    <div class="width-row">
+      <input id="width-range" type="range" min="0.5" max="64" step="0.1" value="2.6" style="--accent:#ddd" aria-label="画笔粗细">
+      <input id="width-number" type="number" min="0.5" max="64" step="0.1" value="2.6" aria-label="画笔粗细数值">
+    </div>
+    <label class="follow-row"><input id="follow-screen" type="checkbox" checked>粗细跟随屏幕</label>
+  </div>
+</div>
+<script>
+'use strict';
+const canvas = document.querySelector('#board'), ctx = canvas.getContext('2d', {alpha:false});
+const controls = document.querySelector('#controls'), panel = document.querySelector('#panel'), toggle = document.querySelector('#toggle');
+const channels = [...document.querySelectorAll('.channel')];
+const hex = document.querySelector('#hex');
+const widthToggle = document.querySelector('#width-toggle'), widthPanel = document.querySelector('#width-panel');
+const widthRange = document.querySelector('#width-range'), widthNumber = document.querySelector('#width-number');
+const follow = document.querySelector('#follow-screen'), widthUnit = document.querySelector('#width-unit');
+let color = '#ffffff', brushWidth = 2.6, followScreen = true;
+function updateColor(syncHex = true) {
+  color = '#' + channels.map(row => (+row.querySelector('input[type=range]').value).toString(16).padStart(2,'0')).join('');
+  document.querySelector('#swatch').style.background = document.querySelector('#preview').style.background = color;
+  document.querySelector('#width-preview span').style.background = color;
+  if (syncHex) { hex.value = color.toUpperCase(); hex.removeAttribute('aria-invalid'); }
+}
+for (const row of channels) {
+  const range = row.querySelector('input[type=range]'), number = row.querySelector('input[type=number]');
+  range.addEventListener('input', () => { number.value = range.value; updateColor(); });
+  number.addEventListener('input', () => { if (number.value !== '') { range.value = Math.max(0, Math.min(255, Math.round(+number.value))); updateColor(); } });
+  number.addEventListener('change', () => number.value = range.value);
+}
+hex.addEventListener('input', () => {
+  let value = hex.value.trim().replace(/^#/, '');
+  if (!/^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) { hex.setAttribute('aria-invalid', 'true'); return; }
+  hex.removeAttribute('aria-invalid');
+  if (value.length === 3) value = [...value].map(x => x+x).join('');
+  channels.forEach((row,i) => {
+    const n = parseInt(value.slice(i*2,i*2+2),16);
+    row.querySelector('input[type=range]').value = row.querySelector('input[type=number]').value = n;
+  });
+  updateColor(false);
+});
+hex.addEventListener('blur', () => { hex.value = color.toUpperCase(); hex.removeAttribute('aria-invalid'); });
+hex.addEventListener('keydown', e => { if (e.key === 'Enter') hex.blur(); });
+function updateWidth(syncNumber = true) {
+  brushWidth = +widthRange.value;
+  if (syncNumber !== false) widthNumber.value = widthRange.value;
+  document.querySelector('#width-preview span').style.height = Math.min(19, Math.max(1, brushWidth))+'px';
+}
+widthRange.addEventListener('input', updateWidth);
+widthNumber.addEventListener('input', () => {
+  if (widthNumber.value !== '' && widthNumber.validity.valid) {
+    widthRange.value = widthNumber.value;
+    updateWidth(false);
+  }
+});
+widthNumber.addEventListener('change', () => {
+  if (widthNumber.value !== '') widthRange.value = Math.max(0.5, Math.min(64, +widthNumber.value));
+  updateWidth();
+});
+follow.addEventListener('change', () => { followScreen = follow.checked; widthUnit.textContent = followScreen ? 'px' : '世界单位'; });
+function openPanel(which) {
+  panel.hidden = which !== panel;
+  widthPanel.hidden = which !== widthPanel;
+  toggle.setAttribute('aria-expanded', String(!panel.hidden));
+  widthToggle.setAttribute('aria-expanded', String(!widthPanel.hidden));
+}
+toggle.addEventListener('click', () => openPanel(panel.hidden ? panel : null));
+widthToggle.addEventListener('click', () => openPanel(widthPanel.hidden ? widthPanel : null));
+controls.addEventListener('contextmenu', e => e.preventDefault());
+
+const MIN_ZOOM=1e-6, MAX_ZOOM=1e6;
+const MIN_LOG=Math.log(MIN_ZOOM);
+// Four coordinate-rounding units must fit in 1/16 CSS pixel.
+// Use a continuous upper bound on binary64 ULP, rather than binade steps.
+const PRECISION_SPAN=(1/16)/(4*Number.EPSILON);
+function maxZoomAt(ax,ay,px,py) {
+  const lx=Math.max(Math.abs(px),Math.abs(W-px));
+  const ly=Math.max(Math.abs(py),Math.abs(H-py));
+  return Math.min(MAX_ZOOM,
+    (PRECISION_SPAN-lx)/Math.max(1,Math.abs(ax)),
+    (PRECISION_SPAN-ly)/Math.max(1,Math.abs(ay)));
+}
+function zoomLimitLog(raw) {
+  return Math.log(Math.max(MIN_ZOOM,raw));
+}
+function centerZoomLimit() { return maxZoomAt(cx,cy,W/2,H/2); }
+function anchorZoomLimit(a) { return maxZoomAt(a.wx,a.wy,a.x,a.y); }
+function applyAnchoredZoom(a,nextLog) {
+  const z=Math.exp(nextLog);
+  const x=a.wx-(a.x-W/2)/z,y=a.wy-(a.y-H/2)/z;
+  if(!Number.isFinite(x)||!Number.isFinite(y))return false;
+  cx=x;cy=y;logZoom=nextLog;
+  return true;
+}
+// At rest and on resize, keep the center fixed. Never zoom in automatically.
+function constrainCenterZoom() {
+  const limit=zoomLimitLog(centerZoomLimit());
+  if(logZoom>limit)logZoom=limit;
+  targetLog=Math.min(targetLog,limit);
+}
+const ulpBits=new DataView(new ArrayBuffer(8));
+function coordinateULP(n) {
+  ulpBits.setFloat64(0,n);
+  const exponent=(ulpBits.getUint32(0)>>>20)&0x7ff;
+  return exponent===0?Number.MIN_VALUE:2**(exponent-1023-52);
+}
+let W = 0, H = 0, dpr = 1, cx = 0, cy = 0, logZoom = 0, targetLog = 0;
+let anchor = null, frame = 0, lastFrame = 0;
+let strokes = [], nextOrder = 0, sceneRevision=0, renderJob=null;
+// Dynamic, height-balanced AABB tree. Bounds are in world space; ordering is
+// independent of the tree, so overpainting always follows insertion order.
+function boxOf(s) {
+  const pad=(s.width||0)*(s.pen?1.8:1)/2;
+  const ex=4*Number.EPSILON*Math.max(1,Math.abs(s.x),Math.abs(s.minX),Math.abs(s.maxX),pad);
+  const ey=4*Number.EPSILON*Math.max(1,Math.abs(s.y),Math.abs(s.minY),Math.abs(s.maxY),pad);
+  return {x0:s.x+s.minX-pad-ex,y0:s.y+s.minY-pad-ey,x1:s.x+s.maxX+pad+ex,y1:s.y+s.maxY+pad+ey};
+}
+function union(a,b) {
+  return {x0:Math.min(a.x0,b.x0),y0:Math.min(a.y0,b.y0),x1:Math.max(a.x1,b.x1),y1:Math.max(a.y1,b.y1)};
+}
+const perimeter=b=>2*((b.x1-b.x0)+(b.y1-b.y0));
+const intersects=(a,b)=>a.x0<=b.x1&&a.x1>=b.x0&&a.y0<=b.y1&&a.y1>=b.y0;
+class SpatialIndex {
+  root=null;
+  counts={stroke:0,text:0,math:0};
+  fix(n) { n.h=1+Math.max(n.a.h,n.b.h); n.box=union(n.a.box,n.b.box); }
+  replace(old,n) {
+    const p=old.parent;
+    if(!p) this.root=n; else if(p.a===old) p.a=n; else p.b=n;
+    if(n) n.parent=p;
+  }
+  balance(n) {
+    const a=n.a,b=n.b;
+    if(b.h-a.h>1) {
+      const l=b.a,r=b.b;
+      this.replace(n,b); b.a=n; n.parent=b;
+      if(l.h>r.h) { b.b=l; n.b=r; r.parent=n; }
+      else { b.b=r; n.b=l; l.parent=n; }
+      b.b.parent=b; this.fix(n); this.fix(b); return b;
+    }
+    if(a.h-b.h>1) {
+      const l=a.a,r=a.b;
+      this.replace(n,a); a.b=n; n.parent=a;
+      if(l.h>r.h) { a.a=l; n.a=r; r.parent=n; }
+      else { a.a=r; n.a=l; l.parent=n; }
+      a.a.parent=a; this.fix(n); this.fix(a); return a;
+    }
+    return n;
+  }
+  refit(n) {
+    while(n) { this.fix(n); n=this.balance(n).parent; }
+  }
+  add(s) {
+    const kind=s.kind||'stroke';
+    const leaf={s,box:boxOf(s),h:0,parent:null,kind};
+    this.counts[kind]++;
+    s.index=this; s.leaf=leaf;
+    if(!this.root) {this.root=leaf;return;}
+    let n=this.root;
+    while(n.a) {
+      const a=n.a,b=n.b;
+      const cost=c=>perimeter(union(c.box,leaf.box))-perimeter(c.box);
+      const ca=cost(a),cb=cost(b);
+      n=ca===cb?(a.h<=b.h?a:b):(ca<cb?a:b);
+    }
+    const parent={a:n,b:leaf,h:1,box:union(n.box,leaf.box),parent:null};
+    this.replace(n,parent); n.parent=leaf.parent=parent; this.refit(parent);
+  }
+  remove(s) {
+    if(s.index!==this) return;
+    const leaf=s.leaf,p=leaf.parent;
+    this.counts[leaf.kind]--;
+    if(!p) this.root=null;
+    else {
+      const sibling=p.a===leaf?p.b:p.a,grand=p.parent;
+      this.replace(p,sibling); this.refit(grand);
+    }
+    s.index=s.leaf=null;
+  }
+  update(s) { if(s.index===this) { this.remove(s); this.add(s); } }
+  query(box) {
+    const found=[], stack=this.root?[this.root]:[];
+    while(stack.length) {
+      const n=stack.pop();
+      if(!intersects(n.box,box)) continue;
+      if(n.s) found.push(n.s); else stack.push(n.a,n.b);
+    }
+    return found;
+  }
+}
+let spatial=new SpatialIndex();
+function addObject(s) { s.order=nextOrder++; strokes.push(s); spatial.add(s); sceneRevision++; }
+const undoStack = [], redoStack = [];
+const HOLD_MS = 400, DRAG_PX = 4, DOUBLE_MS = 350, DOUBLE_PX = 8;
+const TEXT_SIZE = 24, TEXT_FONT = '24px system-ui, sans-serif';
+const editor = document.querySelector('#text-editor');
+let drawing = null, left = null, right = null, pendingClick = null, editing = null;
+function record(action) { undoStack.push(action); redoStack.length=0; }
+function undo() {
+  const action=undoStack.pop(); if(!action) return;
+  if(action.type!=='clear') { spatial.remove(action.stroke); strokes.pop(); }
+  else { strokes=action.before; spatial=action.index; }
+  redoStack.push(action); sceneRevision++; invalidate();
+}
+function redo() {
+  const action=redoStack.pop(); if(!action) return;
+  if(action.type!=='clear') { strokes.push(action.stroke); spatial.add(action.stroke); }
+  else { action.before=strokes; action.index=spatial; strokes=[]; spatial=new SpatialIndex(); }
+  undoStack.push(action); sceneRevision++; invalidate();
+}
+function clearBoard() {
+  if(!strokes.length) return;
+  record({type:'clear',before:strokes,index:spatial}); strokes=[]; spatial=new SpatialIndex(); sceneRevision++; invalidate();
+}
+const zoom = () => Math.exp(logZoom);
+const world = (x,y) => ({x:cx + (x-W/2)/zoom(), y:cy + (y-H/2)/zoom()});
+const debugPanel=document.querySelector('#debug-panel');
+let debugPointer=null,debugFrame=0,lastVisible=0,lastRenderMs=null;
+function updateDebug() {
+  if(debugPanel.hidden) return;
+  const z=zoom(), p=debugPointer?world(debugPointer.x,debugPointer.y):null;
+  const {stroke,text,math}=spatial.counts;
+  const fmt=(n,d=3)=>n.toFixed(d);
+  const fmtZoom=n=>n<0.001?n.toExponential(6):fmt(n);
+  const fmtExtent=n=>n<0.01?n.toExponential(3):fmt(n,n<1?3:2);
+  const rawLimit=anchor?anchorZoomLimit(anchor):right?.drag?
+    maxZoomAt(right.wx,right.wy,right.px,right.py):centerZoomLimit();
+  const info=[
+    'Camera: '+fmt(cx)+', '+fmt(cy),
+    'Cursor: '+(p?fmt(p.x)+', '+fmt(p.y):'N/A'),
+    'Zoom: '+fmtZoom(z)+'x',
+    'Max Zoom: '+fmtZoom(Math.max(MIN_ZOOM,rawLimit))+'x',
+    'Coordinate ULP: '+coordinateULP(cx).toExponential(6)+', '+coordinateULP(cy).toExponential(6),
+    ...(rawLimit<MIN_ZOOM?['Precision Budget: Exceeded']:[]),
+    'Viewport: '+fmtExtent(W/z)+' * '+fmtExtent(H/z),
+    'Resolution: '+canvas.width+' * '+canvas.height,
+    'DPR: '+fmt(dpr,2),
+    '',
+    'Objects: '+strokes.length,
+    'Visible: '+lastVisible,
+    'Strokes: '+stroke,
+    'Text: '+text,
+    'Math: '+math,
+    'Tree Height: '+(spatial.root?.h??0),
+    '',
+    'Undo: '+undoStack.length,
+    'Redo: '+redoStack.length,
+    'Frame Time: '+(lastRenderMs===null?'N/A':fmt(lastRenderMs,2)+' ms')
+  ].join('\n');
+  if(debugPanel.textContent!==info) debugPanel.textContent=info;
+}
+function scheduleDebug() {
+  if(debugPanel.hidden||debugFrame||frame) return;
+  debugFrame=requestAnimationFrame(()=>{
+    debugFrame=0;
+    updateDebug();
+  });
+}
+function trackDebugPointer(e) {
+  debugPointer={x:e.clientX,y:e.clientY};
+  scheduleDebug();
+}
+window.addEventListener('pointermove',trackDebugPointer,{passive:true});
+window.addEventListener('pointerdown',trackDebugPointer,{passive:true});
+window.addEventListener('pointerout',e=>{
+  if(e.relatedTarget===null){debugPointer=null;scheduleDebug();}
+},{passive:true});
+window.addEventListener('blur',()=>{debugPointer=null;scheduleDebug();});
+window.addEventListener('keydown',e=>{
+  if(e.key.toLowerCase()!=='v'||e.repeat||e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey||editing) return;
+  if(e.target?.closest?.('input,textarea,select,[contenteditable]')) return;
+  e.preventDefault();
+  debugPanel.hidden=!debugPanel.hidden;
+  if(debugPanel.hidden) {
+    if(debugFrame) cancelAnimationFrame(debugFrame);
+    debugFrame=0;
+  } else updateDebug();
+});
+function invalidate() { if (!frame) frame = requestAnimationFrame(render); }
+function resize() {
+  W = canvas.clientWidth; H = canvas.clientHeight;
+  stopZoom();constrainCenterZoom();targetLog=logZoom;
+  if(right) {
+    // Resize keeps the current center; rebase the held point to this viewport.
+    const p=world(right.px,right.py);right.wx=p.x;right.wy=p.y;
+  }
+  dpr=Math.min(devicePixelRatio||1,(CANVAS_LIMIT-8)/Math.max(1,W,H),Math.sqrt(64*1024*1024/Math.max(1,W*H)));
+  canvas.width = Math.round(W*dpr); canvas.height = Math.round(H*dpr);
+  renderJob=null;strokeCache.clear();strokeViewKey='';
+  if (editing) positionEditor();
+  invalidate();
+}
+function stopZoom() { targetLog = logZoom; anchor = null; }
+function render(now) {
+  const renderStart=performance.now();
+  frame = 0;
+  const dt = lastFrame ? Math.min(50, Math.max(1, now-lastFrame)) : 16;
+  lastFrame = now;
+  if(anchor) {
+    const limit=zoomLimitLog(anchorZoomLimit(anchor));
+    targetLog=Math.max(MIN_LOG,Math.min(limit,targetLog));
+    const current=Math.min(logZoom,limit),diff=targetLog-current;
+    const next=Math.abs(diff)<0.0001?targetLog:current+diff*(1-Math.exp(-dt/45));
+    if(next!==logZoom&&!applyAnchoredZoom(anchor,next))stopZoom();
+    if(anchor&&targetLog!==logZoom)invalidate();
+    else {anchor=null;resetRefinementFailures();}
+  } else if(!right?.drag)constrainCenterZoom();
+  const z=zoom(),requested=deviceView(z),key=[cx,cy,z,dpr,W,H,requested.w,requested.h].join(',');
+  // Do not restart a geometry job merely because the camera is moving.
+  // New input supersedes the scene, but a camera-only change can safely
+  // finish and present the previous view before catching up to the latest.
+  if(renderJob&&renderJob.revision!==sceneRevision)renderJob=null;
+  if(!renderJob) {
+    const query={x0:cx-W/(2*z),y0:cy-H/(2*z),x1:cx+W/(2*z),y1:cy+H/(2*z)};
+    const visible=spatial.query(query).sort((a,b)=>a.order-b.order);
+    lastVisible=visible.length;
+    if(drawing)visible.push(drawing);
+    if(key!==strokeViewKey){strokeViewKey=key;strokeCache.clear();}
+    const live=new Set(visible);
+    for(const s of strokeCache.keys())if(!live.has(s))strokeCache.delete(s);
+    renderJob={view:requested,key,revision:sceneRevision,visible};
+  }
+  const job=renderJob,v=job.view,deadline=performance.now()+GEOMETRY_BUDGET_MS;
+  v.workAdvanced=false;
+  let ready=true;
+  // Preparation is not allowed to write to the visible canvas. In particular
+  // a partially traversed thick stroke may later cover the entire viewport.
+  for(const s of job.visible)if(s.kind!=='math'&&s.kind!=='text') {
+    if(!prepareStroke(s,v,deadline).done)ready=false;
+  }
+  if(ready) {
+    // Publish only a whole frame. The canvas retains its previous complete
+    // pixels while the geometry job yields across animation frames.
+    ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#000';ctx.fillRect(0,0,v.w,v.h);
+    ctx.lineCap=ctx.lineJoin='round';
+    const refinements=[];
+    for(const s of job.visible) {
+      if(s.kind==='math'||s.kind==='text') {
+        const px=projectionAxis(s.x,v.cx,0,v.scale,v.w/2)(0),py=projectionAxis(s.y,v.cy,0,v.scale,v.h/2)(0);
+        const scale=s.fontSize/TEXT_SIZE*v.scale;
+        if(![px,py,scale].every(Number.isFinite)||scale<=0)continue;
+        if(s.kind==='math')drawRasterObject(s,s,scale,px,py,refinements);
+        else drawTextObject(s,scale,px,py,refinements);
+      } else paintStroke(s,v,strokeCache.get(s));
+    }
+    renderJob=null;
+    if(job.key===key)scheduleRefinement(refinements);
+    else {scheduleRefinement([]);invalidate();}
+  } else {scheduleRefinement([]);invalidate();}
+  lastRenderMs=performance.now()-renderStart;
+  if(!debugPanel.hidden) {
+    if(debugFrame) cancelAnimationFrame(debugFrame);
+    debugFrame=0;
+    updateDebug();
+  }
+}
+function flushClick(runRedo = true) {
+  if(!pendingClick) return;
+  clearTimeout(pendingClick.timer); pendingClick=null;
+  if(runRedo) redo();
+}
+function leftClick(e) {
+  const t=performance.now();
+  if(pendingClick && t-pendingClick.t<=DOUBLE_MS && Math.hypot(e.clientX-pendingClick.x,e.clientY-pendingClick.y)<=DOUBLE_PX) {
+    flushClick(false); startText(e); return;
+  }
+  flushClick();
+  pendingClick={x:e.clientX,y:e.clientY,t,timer:setTimeout(()=>flushClick(),DOUBLE_MS)};
+}
+function positionEditor() {
+  const x=(editing.x-cx)*zoom()+W/2, y=(editing.y-cy)*zoom()+H/2;
+  ctx.font=TEXT_FONT;
+  const w=Math.min(Math.max(160,ctx.measureText(editor.value).width+32),Math.max(1,W-12));
+  editor.style.width=w+'px';
+  editor.style.left=Math.max(6,Math.min(x-7,W-w-6))+'px';
+  editor.style.top=Math.max(6,Math.min(y-5,H-44))+'px';
+}
+function startText(e) {
+  stopZoom();
+  const p=world(e.clientX,e.clientY);
+  editing={x:p.x,y:p.y,fontSize:TEXT_SIZE/zoom(),color};
+  editor.value='';editor.style.color=color;editor.hidden=false;
+  positionEditor();editor.focus({preventScroll:true});
+}
+// Load MathJax only when the first formula is submitted.
+const MATHJAX_CDN='https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-svg.js';
+let mathJaxReady=null, mathQueue=Promise.resolve();
+function withTimeout(promise,ms,message) {
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(new Error(message)),ms);
+    Promise.resolve(promise).then(v=>{clearTimeout(timer);resolve(v);},e=>{clearTimeout(timer);reject(e);});
+  });
+}
+function loadMathJax() {
+  if(mathJaxReady) return mathJaxReady;
+  if(window.MathJax?.tex2svgPromise && window.MathJax?.startup?.promise)
+    return mathJaxReady=window.MathJax.startup.promise.then(()=>window.MathJax).catch(e=>{mathJaxReady=null;throw e;});
+  window.MathJax={
+    startup:{typeset:false},
+    tex:{packages:{'[-]':['noundefined','noerrors']},formatError:(_jax,error)=>{throw error;}},
+    svg:{fontCache:'none'},
+    options:{enableMenu:false}
+  };
+  const script=document.createElement('script');
+  mathJaxReady=withTimeout(new Promise((resolve,reject)=>{
+    script.src=MATHJAX_CDN;script.async=true;
+    script.onload=async()=>{
+      try {
+        const mj=window.MathJax;
+        await mj.startup.promise;
+        if(typeof mj.tex2svgPromise!=='function') throw new Error('MathJax 初始化失败');
+        resolve(mj);
+      } catch(e){reject(e);}
+    };
+    script.onerror=()=>reject(new Error('MathJax CDN 加载失败'));
+    document.head.appendChild(script);
+  }),12000,'MathJax CDN 加载超时').catch(e=>{
+    script.remove();mathJaxReady=null;throw e;
+  });
+  return mathJaxReady;
+}
+function extractFormula(text) {
+  const value=text.trim();
+  if(value.length<3 || value[0]!=='$' || value.at(-1)!=='$') return null;
+  const delimiters=[];
+  let escaped=false;
+  for(let i=0;i<value.length;i++) {
+    if(escaped){escaped=false;continue;}
+    if(value[i]==='\\'){escaped=true;continue;}
+    if(value[i]==='$') delimiters.push(i);
+  }
+  return delimiters.length===2 && delimiters[0]===0 && delimiters[1]===value.length-1 ? value.slice(1,-1) : null;
+}
+function setTextBounds(s,text) {
+  ctx.font=TEXT_FONT;ctx.textAlign='left';ctx.textBaseline='top';
+  const m=ctx.measureText(text),unit=s.fontSize/TEXT_SIZE;
+  s.text=text;
+  s.textRaster=null;
+  const oldTile=tileCache.get(s);
+  if(oldTile){tilePixels-=oldTile.pixels;tileCache.delete(s);}
+  s.minX=Math.min(0,-(m.actualBoundingBoxLeft||0))*unit;
+  s.maxX=Math.max(m.width,m.actualBoundingBoxRight||0)*unit;
+  s.minY=Math.min(0,-(m.actualBoundingBoxAscent||0))*unit;
+  s.maxY=Math.max(TEXT_SIZE*1.4,m.actualBoundingBoxDescent||0)*unit;
+}
+function svgImage(svg) {
+  return new Promise((resolve,reject)=>{
+    const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml;charset=utf-8'}));
+    const image=new Image();
+    const release=()=>{clearTimeout(timer);URL.revokeObjectURL(url);image.onload=image.onerror=null;};
+    const timer=setTimeout(()=>{release();reject(new Error('SVG 加载超时'));},10000);
+    image.onload=()=>{release();resolve(image);};
+    image.onerror=()=>{release();reject(new Error('SVG 图像加载失败'));};
+    image.src=url;
+  });
+}
+// Keep an independent SVG master and refine only the visible portion at the
+// actual device-pixel scale. The old image stays visible during asynchronous work.
+const MAX_RASTER_SIDE=4096, MAX_RASTER_PIXELS=8*1024*1024, TILE_BUDGET=24*1024*1024;
+const tileCache=new Map();
+let tilePixels=0, refineTimer=0, refineBusy=false, refineRequests=[];
+function rasterSize(w,h,scale) {
+  const q=Math.min(scale,MAX_RASTER_SIDE/Math.max(w,h),Math.sqrt(MAX_RASTER_PIXELS/(w*h)));
+  return {w:Math.max(1,Math.floor(w*q)),h:Math.max(1,Math.floor(h*q))};
+}
+function makeRaster(s,rect,scale) {
+  const svg=s.svgMaster.cloneNode(true),v=s.svgView;
+  const mx=v[2]/s.mathWidth,my=v[3]/s.mathHeight;
+  svg.setAttribute('viewBox',[v[0]+rect.x*mx,v[1]+rect.y*my,rect.w*mx,rect.h*my].join(' '));
+  const dim=rasterSize(rect.w,rect.h,scale);
+  svg.setAttribute('width',String(dim.w)); svg.setAttribute('height',String(dim.h));
+  svg.setAttribute('preserveAspectRatio','none');
+  return svgImage(svg).then(image=>({...rect,image,pixels:dim.w*dim.h,density:Math.min(dim.w/rect.w,dim.h/rect.h),scale}));
+}
+function containsRect(a,b) {
+  const ex=Number.EPSILON*8*Math.max(Math.abs(a.x),Math.abs(b.x),a.w,b.w);
+  const ey=Number.EPSILON*8*Math.max(Math.abs(a.y),Math.abs(b.y),a.h,b.h);
+  return a.x<=b.x+ex&&a.y<=b.y+ey&&a.x+a.w>=b.x+b.w-ex&&a.y+a.h>=b.y+b.h-ey;
+}
+function visibleFormulaRect(s,scale,px,py,margin=0) {
+  const x=Math.max(0,(-px-margin)/scale), y=Math.max(0,(-py-margin)/scale);
+  const r=Math.min(s.mathWidth,(canvas.width-px+margin)/scale),b=Math.min(s.mathHeight,(canvas.height-py+margin)/scale);
+  return {x,y,w:Math.max(0,r-x),h:Math.max(0,b-y)};
+}
+// Crop both source and destination before passing numbers into drawImage.
+// raster coordinates are normalised formula or text units, never world units.
+function drawCroppedRaster(r,scale,px,py) {
+  const img=r.image,iw=img.naturalWidth||img.width,ih=img.naturalHeight||img.height;
+  const x=px+r.x*scale,y=py+r.y*scale,w=r.w*scale,h=r.h*scale;
+  if(![x,y,w,h,iw,ih].every(Number.isFinite)||w<=0||h<=0||iw<=0||ih<=0)return;
+  const a=Math.max(0,x),b=Math.max(0,y),X=Math.min(canvas.width,x+w),Y=Math.min(canvas.height,y+h);
+  if(X<=a||Y<=b)return;
+  const sx=Math.max(0,Math.min(iw,(a-x)/w*iw)),sy=Math.max(0,Math.min(ih,(b-y)/h*ih));
+  const sw=Math.min(iw-sx,(X-a)/w*iw),sh=Math.min(ih-sy,(Y-b)/h*ih);
+  if(sw<=0||sh<=0||!safeValues(sx,sy,sw,sh,a,b,X-a,Y-b))return;
+  ctx.drawImage(img,sx,sy,sw,sh,a,b,X-a,Y-b);
+}
+function drawRasterObject(owner,s,scale,px,py,requests) {
+  const rect=visibleFormulaRect(s,scale,px,py);
+  if(!rect.w||!rect.h||!s.image)return;
+  const tile=tileCache.get(owner);
+  const usable=tile&&tile.source===s&&containsRect(tile,rect);
+  const baseDensity=Math.min((s.image.naturalWidth||s.image.width)/s.mathWidth,(s.image.naturalHeight||s.image.height)/s.mathHeight);
+  if(usable&&tile.density>baseDensity) {
+    drawCroppedRaster(tile,scale,px,py);
+    tileCache.delete(owner);tileCache.set(owner,tile);
+  } else drawCroppedRaster({image:s.image,x:0,y:0,w:s.mathWidth,h:s.mathHeight},scale,px,py);
+  if(baseDensity>=scale*.9)return;
+  if(usable&&(tile.density>=scale*.9||tile.scale>=scale*1.15))return;
+  if(owner.refineFailed)return;
+  const area=visibleFormulaRect(s,scale,px,py,Math.min(canvas.width,canvas.height)*.2);
+  if(area.w>0&&area.h>0)requests.push({s:owner,source:s,area,scale:scale*1.5});
+}
+function makeTextSource(s) {
+  const unit=s.fontSize/TEXT_SIZE;
+  const x=s.minX/unit,y=s.minY/unit,w=Math.max(1,(s.maxX-s.minX)/unit),h=Math.max(1,(s.maxY-s.minY)/unit);
+  const dim=rasterSize(w,h,4),image=document.createElement('canvas');
+  image.width=dim.w;image.height=dim.h;
+  const c=image.getContext('2d'),sx=dim.w/w,sy=dim.h/h;
+  if(!safeValues(sx,sy,x*sx,y*sy))throw Error('Unsafe text raster transform');
+  c.setTransform(sx,0,0,sy,-x*sx,-y*sy);
+  c.font=TEXT_FONT;c.textAlign='left';c.textBaseline='top';c.fillStyle=s.color;c.fillText(s.text,0,0);
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('xmlns','http://www.w3.org/2000/svg');
+  const text=document.createElementNS('http://www.w3.org/2000/svg','text');
+  text.setAttribute('x','0');text.setAttribute('y','0');text.setAttribute('dominant-baseline','text-before-edge');
+  text.setAttribute('font-family','system-ui, sans-serif');text.setAttribute('font-size',String(TEXT_SIZE));
+  text.setAttribute('fill',s.color);text.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');
+  text.textContent=s.text;svg.appendChild(text);
+  return {x,y,mathWidth:w,mathHeight:h,svgView:[x,y,w,h],svgMaster:svg,image};
+}
+function drawTextObject(s,scale,px,py,requests) {
+  const unit=s.fontSize/TEXT_SIZE,fs=TEXT_SIZE*scale;
+  const x0=px+s.minX/unit*scale,x1=px+s.maxX/unit*scale,y0=py+s.minY/unit*scale,y1=py+s.maxY/unit*scale;
+  if(x1<0||y1<0||x0>canvas.width||y0>canvas.height)return;
+  if(fs>=.25&&safeValues(fs,px,py,x0,x1,y0,y1)) {
+    ctx.font=fs+'px system-ui, sans-serif';ctx.textAlign='left';ctx.textBaseline='top';ctx.fillStyle=s.color;
+    ctx.fillText(s.text,px,py);return;
+  }
+  if(!s.textRaster)s.textRaster=makeTextSource(s);
+  const r=s.textRaster;
+  drawRasterObject(s,r,scale,px+r.x*scale,py+r.y*scale,requests);
+}
+function scheduleRefinement(requests) {
+  refineRequests=requests;
+  if(!requests.length||refineBusy||anchor||left||right) {
+    clearTimeout(refineTimer);refineTimer=0;return;
+  }
+  if(!refineTimer) refineTimer=setTimeout(refineFormula,100);
+}
+async function refineFormula() {
+  refineTimer=0;
+  if(refineBusy||anchor||left||right) return;
+  // Refine one object at a time. A cache eviction suppresses further refinement
+  // of that object until the next camera gesture, preventing rebuild loops.
+  const request=refineRequests[0];
+  if(!request) return;
+  refineBusy=true;
+  const {s,source,area,scale}=request;
+  try {
+    const tile=await makeRaster(source,area,scale);
+    if(s.index!==spatial||(s.kind==='text'?s.textRaster!==source:s!==source))return;
+    tile.source=source;
+    const previous=tileCache.get(s);
+    if(previous) {tilePixels-=previous.pixels;tileCache.delete(s);}
+    tileCache.set(s,tile);tilePixels+=tile.pixels;
+    while(tilePixels>TILE_BUDGET) {
+      const [key,old]=tileCache.entries().next().value;
+      tileCache.delete(key);tilePixels-=old.pixels;
+      // Defer re-refining evictions until the next camera move.
+      key.refineFailed=true;
+    }
+  } catch(e) {if(s.kind==='text'?s.textRaster===source:s===source)s.refineFailed=true;}
+  finally {refineBusy=false;invalidate();}
+}
+function resetRefinementFailures() {
+  // Failures/evictions may be retried after a view change, not on each frame.
+  for(const s of spatial.query({x0:cx-W/(2*zoom()),y0:cy-H/(2*zoom()),x1:cx+W/(2*zoom()),y1:cy+H/(2*zoom())})) s.refineFailed=false;
+}
+async function renderFormula(s,latex) {
+  try {
+    const mj=await loadMathJax();
+    if(!latex.trim()) throw new Error('公式为空');
+    const node=await withTimeout(mj.tex2svgPromise(latex,{display:false,em:TEXT_SIZE,ex:TEXT_SIZE/2}),12000,'公式渲染超时');
+    const error=node.querySelector('[data-mml-node="merror"], merror');
+    if(error) throw new Error(error.getAttribute('data-mjx-error')||'LaTeX 语法错误');
+    const svg=node.querySelector('svg');
+    if(!svg) throw new Error('未生成 SVG');
+    const view=(svg.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);
+    if(view.length!==4 || view.some(n=>!Number.isFinite(n)) || view[2]<=0 || view[3]<=0) throw new Error('公式尺寸无效');
+    const width=view[2]*TEXT_SIZE/1000,height=view[3]*TEXT_SIZE/1000;
+    svg.setAttribute('xmlns','http://www.w3.org/2000/svg');
+    svg.setAttribute('color',s.color);svg.style.color=s.color;
+    const standaloneStyle=document.createElementNS('http://www.w3.org/2000/svg','style');
+    standaloneStyle.textContent='[data-frame],[data-line]{stroke-width:70px;fill:none}.mjx-dashed{stroke-dasharray:140}.mjx-dotted{stroke-linecap:round;stroke-dasharray:0,140}path[data-c]{stroke-width:3px}';
+    svg.prepend(standaloneStyle);
+    const targetPx=s.targetWidth/(s.fontSize/TEXT_SIZE);
+    const master=svg.cloneNode(true);
+    const base={svgMaster:master,svgView:view,mathWidth:width,mathHeight:height};
+    const raster=await makeRaster(base,{x:0,y:0,w:width,h:height},Math.max(4,4*targetPx/width));
+    const unit=s.targetWidth/width;
+    const oldTile=tileCache.get(s);
+    if(oldTile){tilePixels-=oldTile.pixels;tileCache.delete(s);}
+    s.textRaster=null;s.refineFailed=false;
+    Object.assign(s,base,{kind:'math',image:raster.image,fontSize:TEXT_SIZE*unit,minX:0,minY:0,maxX:s.targetWidth,maxY:height*unit});
+  } catch(e) {
+    const message=String(e?.message||e||'未知错误').replace(/\s+/g,' ').slice(0,180);
+    s.kind='text';s.color='#ff4545';s.mathError=message;
+    setTextBounds(s,s.source+'  ['+message+']');
+  }
+  s.index?.update(s); sceneRevision++; invalidate();
+}
+function finishText(commit) {
+  if(!editing) return;
+  const text=editor.value;
+  if(commit && text.trim()) {
+    const latex=extractFormula(text);
+    const s={...editing,kind:'text',source:text};
+    if(latex!==null) s.targetWidth=editor.getBoundingClientRect().width/zoom();
+    setTextBounds(s,text);
+    addObject(s);record({type:'text',stroke:s});invalidate();
+    if(latex!==null) {
+      // Preserve insertion order even if the CDN or typesetting completes later.
+      mathQueue=mathQueue.then(()=>renderFormula(s,latex));
+    }
+  }
+  editing=null;editor.hidden=true;editor.value='';editor.blur();
+}
+editor.addEventListener('input',()=>{if(editing)positionEditor();});
+editor.addEventListener('keydown',e=>{
+  if(e.isComposing || e.keyCode===229) return;
+  if(e.key==='Enter'){e.preventDefault();finishText(true);}
+  else if(e.key==='Escape'){e.preventDefault();finishText(false);}
+});
+editor.addEventListener('contextmenu',e=>e.stopPropagation());
+function pressureOf(e,fallback=0.5) {
+  return Number.isFinite(e.pressure)&&e.pressure>0?Math.min(1,e.pressure):fallback;
+}
+function radiusAt(s,p) { return s.width*(0.2+1.6*p)/2; }
+// World geometry is retained as Binary64. Only clipped, device-space geometry
+// is handed to the canvas. A screen cache is disposable, never authoritative.
+const CANVAS_LIMIT=32768, BLOCK_SIZE=64, GEOMETRY_TOLERANCE=.25;
+const GEOMETRY_BUDGET_MS=8, PATH_BATCH=1024;
+const min3=(a,b,c)=>Math.min(a,b,c),max3=(a,b,c)=>Math.max(a,b,c);
+const mid=(a,b)=>a*.5+b*.5;
+function sumError(a,b,s) {
+  if(!Number.isFinite(s)) return 0;
+  const t=s-a;
+  return (a-(s-t))+(b-t);
+}
+function projectionAxis(origin,camera,block,scale,center) {
+  const a=origin-camera,ae=sumError(origin,-camera,a);
+  const b=a+block,be=sumError(a,block,b);
+  const low=ae+be;
+  return p=>{
+    const t=b+p;
+    return (t+(low+sumError(b,p,t)))*scale+center;
+  };
+}
+function boundsOfBlock(b) {
+  return {x0:b.ox+b.minX,y0:b.oy+b.minY,x1:b.ox+b.maxX,y1:b.oy+b.maxY};
+}
+function addCurve(s,x0,y0,r0,x1,y1,r1,x2,y2,r2) {
+  let b=s.blocks.at(-1);
+  if(!b||b.count===BLOCK_SIZE) {
+    b={ox:x0,oy:y0,count:0,minX:Infinity,minY:Infinity,maxX:-Infinity,maxY:-Infinity,
+      data:new Float64Array(BLOCK_SIZE*(s.pen?9:6))};
+    s.blocks.push(b);
+  }
+  const ax=x0-b.ox,ay=y0-b.oy,bx=x1-b.ox,by=y1-b.oy,ex=x2-b.ox,ey=y2-b.oy;
+  const offset=b.count*(s.pen?9:6);
+  if(s.pen) b.data.set([ax,ay,r0,bx,by,r1,ex,ey,r2],offset);
+  else b.data.set([ax,ay,bx,by,ex,ey],offset);
+  const radius=Math.max(r0,r1,r2);
+  b.minX=Math.min(b.minX,min3(ax,bx,ex)-radius);
+  b.minY=Math.min(b.minY,min3(ay,by,ey)-radius);
+  b.maxX=Math.max(b.maxX,max3(ax,bx,ex)+radius);
+  b.maxY=Math.max(b.maxY,max3(ay,by,ey)+radius);
+  b.count++;s.revision++;
+}
+function addStraight(s,x0,y0,r0,x2,y2,r2) {
+  addCurve(s,x0,y0,r0,mid(x0,x2),mid(y0,y2),mid(r0,r2),x2,y2,r2);
+}
+function makeBlockTree(blocks) {
+  if(!blocks.length) return null;
+  // Keep spatially nearby blocks together; the painter restores stroke order.
+  const entries=blocks.map((b,i)=>({b,i,box:boundsOfBlock(b)}));
+  function build(a) {
+    let box=a[0].box;
+    for(let i=1;i<a.length;i++) box=union(box,a[i].box);
+    if(a.length<=4)return {box,entries:a};
+    const x=box.x1-box.x0>=box.y1-box.y0;
+    a.sort((p,q)=>x?mid(p.box.x0,p.box.x1)-mid(q.box.x0,q.box.x1):mid(p.box.y0,p.box.y1)-mid(q.box.y0,q.box.y1));
+    const m=a.length>>1;
+    return {box,a:build(a.slice(0,m)),b:build(a.slice(m))};
+  }
+  return build(entries);
+}
+function projectedBoxVisible(box,px,py,v) {
+  return !(px(box.x1)<-2||px(box.x0)>v.w+2||py(box.y1)<-2||py(box.y0)>v.h+2);
+}
+function visibleBlocks(s,v) {
+  const px=projectionAxis(s.x,v.cx,0,v.scale,v.w/2),py=projectionAxis(s.y,v.cy,0,v.scale,v.h/2);
+  if(!s.blockTree) return s.blocks.map((b,i)=>({b,i})).filter(e=>projectedBoxVisible(boundsOfBlock(e.b),px,py,v));
+  const out=[],stack=[s.blockTree];
+  while(stack.length) {
+    const n=stack.pop();
+    if(!projectedBoxVisible(n.box,px,py,v))continue;
+    if(n.entries) for(const e of n.entries) {
+      if(projectedBoxVisible(e.box,px,py,v))out.push(e);
+    } else stack.push(n.a,n.b);
+  }
+  return out.sort((a,b)=>a.i-b.i);
+}
+function safeValues(...xs) { return xs.every(x=>Number.isFinite(x)&&Math.abs(x)<=CANVAS_LIMIT); }
+class DevicePath {
+  constructor(out,stroke) {this.out=out;this.stroke=stroke;this.reset();}
+  reset(){this.path=new Path2D();this.ops=0;this.last=null;}
+  flush(){if(this.ops){this.out.paths.push(this.path);this.reset();}}
+  gap(){this.last=null;}
+  move(x,y){if(!safeValues(x,y))throw Error('Unsafe device move');this.path.moveTo(x,y);}
+  line(x,y){if(!safeValues(x,y))throw Error('Unsafe device line');this.path.lineTo(x,y);this.ops++;}
+  quad(x0,y0,x1,y1,x2,y2) {
+    if(!safeValues(x0,y0,x1,y1,x2,y2))throw Error('Unsafe device curve');
+    if(!this.last||this.last[0]!==x0||this.last[1]!==y0)this.move(x0,y0);
+    this.path.quadraticCurveTo(x1,y1,x2,y2);this.ops++;this.last=[x2,y2];
+    if(this.ops>=PATH_BATCH)this.flush();
+  }
+  segment(x0,y0,x1,y1) {
+    if(!this.last||this.last[0]!==x0||this.last[1]!==y0)this.move(x0,y0);
+    this.line(x1,y1);this.last=[x1,y1];if(this.ops>=PATH_BATCH)this.flush();
+  }
+  polygon(points) {
+    if(points.length<3)return;
+    // Every filled primitive has the same winding, so overlaps form a union.
+    let area=0;
+    const o=points[0];
+    for(let i=1;i+1<points.length;i++)area+=(points[i][0]-o[0])*(points[i+1][1]-o[1])-(points[i][1]-o[1])*(points[i+1][0]-o[0]);
+    if(area===0)return;
+    if(area<0)points=points.slice().reverse();
+    this.move(...points[0]);for(let i=1;i<points.length;i++)this.line(...points[i]);
+    this.path.closePath();this.last=null;
+    if(this.ops>=PATH_BATCH)this.flush();
+  }
+  circle(x,y,r) {
+    if(!safeValues(x-r,x+r,y-r,y+r,r))throw Error('Unsafe device disk');
+    this.move(x+r,y);this.path.arc(x,y,r,0,Math.PI*2);this.path.closePath();this.ops++;this.last=null;
+    if(this.ops>=PATH_BATCH)this.flush();
+  }
+}
+function hullOutside(q,v) {
+  const r=max3(q[2],q[5],q[8])+2;
+  return max3(q[0],q[3],q[6])+r<0||min3(q[0],q[3],q[6])-r>v.w||
+         max3(q[1],q[4],q[7])+r<0||min3(q[1],q[4],q[7])-r>v.h;
+}
+function splitQuadratic(q) {
+  const a=[mid(q[0],q[3]),mid(q[1],q[4]),mid(q[2],q[5])];
+  const b=[mid(q[3],q[6]),mid(q[4],q[7]),mid(q[5],q[8])];
+  const m=a.map((x,i)=>mid(x,b[i]));
+  return [[q[0],q[1],q[2],...a,...m],[...m,...b,q[6],q[7],q[8]]];
+}
+// Liang-Barsky, with intersection coordinates reconstructed at their actual
+// boundaries instead of multiplying a potentially huge endpoint by 1-t.
+function clipLine(x,y,X,Y,rect) {
+  const dx=X-x,dy=Y-y;let a=0,b=1,entry=-1,exit=-1;
+  const p=[-dx,dx,-dy,dy],q=[x-rect.x0,rect.x1-x,y-rect.y0,rect.y1-y];
+  for(let i=0;i<4;i++) {
+    if(p[i]===0){if(q[i]<0)return null;continue;}
+    const t=q[i]/p[i];
+    if(p[i]<0){if(t>b)return null;if(t>a){a=t;entry=i;}}
+    else {if(t<a)return null;if(t<b){b=t;exit=i;}}
+  }
+  function point(t,edge) {
+    let px=x+dx*t,py=y+dy*t;
+    if(edge===0)px=rect.x0;if(edge===1)px=rect.x1;
+    if(edge===2)py=rect.y0;if(edge===3)py=rect.y1;
+    return [Math.max(rect.x0,Math.min(rect.x1,px)),Math.max(rect.y0,Math.min(rect.y1,py))];
+  }
+  return [...point(a,entry),...point(b,exit)];
+}
+function clipPolygon(points,rect) {
+  for(const [axis,k,positive] of [[0,rect.x0,true],[0,rect.x1,false],[1,rect.y0,true],[1,rect.y1,false]]) {
+    if(!points.length)break;
+    const inside=p=>positive?p[axis]>=k:p[axis]<=k;
+    const result=[];let a=points.at(-1),ain=inside(a);
+    for(const b of points) {
+      const bin=inside(b);
+      if(ain!==bin) {
+        const t=(k-a[axis])/(b[axis]-a[axis]),other=1-axis;
+        const p=[];p[axis]=k;p[other]=a[other]+(b[other]-a[other])*t;result.push(p);
+      }
+      if(bin)result.push(b);
+      a=b;ain=bin;
+    }
+    points=result;
+  }
+  return points;
+}
+function diskCovers(x,y,r,v) {
+  return r>=Math.hypot(Math.max(Math.abs(x),Math.abs(x-v.w)),Math.max(Math.abs(y),Math.abs(y-v.h)));
+}
+function visibleDisk(builder,x,y,r,v) {
+  if(!(r>0)||![x,y,r].every(Number.isFinite))return;
+  if(diskCovers(x,y,r,v)){builder.out.covered=true;return;}
+  const rect=v.clip;
+  const nx=Math.max(rect.x0,Math.min(rect.x1,x)),ny=Math.max(rect.y0,Math.min(rect.y1,y));
+  if(Math.hypot(nx-x,ny-y)>r)return;
+  if(safeValues(x-r,x+r,y-r,y+r,r)){builder.circle(x,y,r);return;}
+  // Intersect a disk with a rectangle using only the visible boundary arcs.
+  // Their sagitta is bounded in device pixels, independent of the disk radius.
+  const points=[],angles=[-Math.PI,Math.PI];
+  for(const xx of [rect.x0,rect.x1]) {
+    const d=xx-x,ad=Math.abs(d);
+    if(ad<=r) {
+      const h=Math.sqrt(Math.max(0,(r-ad)*(r+ad)));
+      for(const yy of [y-h,y+h])if(yy>=rect.y0&&yy<=rect.y1)points.push([xx,yy]);
+      angles.push(Math.atan2(h,d),Math.atan2(-h,d));
+    }
+  }
+  for(const yy of [rect.y0,rect.y1]) {
+    const d=yy-y,ad=Math.abs(d);
+    if(ad<=r) {
+      const h=Math.sqrt(Math.max(0,(r-ad)*(r+ad)));
+      for(const xx of [x-h,x+h])if(xx>=rect.x0&&xx<=rect.x1)points.push([xx,yy]);
+      angles.push(Math.atan2(d,h),Math.atan2(d,-h));
+    }
+  }
+  for(const xx of [rect.x0,rect.x1])for(const yy of [rect.y0,rect.y1])
+    if(Math.hypot(xx-x,yy-y)<=r)points.push([xx,yy]);
+  angles.sort((a,b)=>a-b);
+  const step=4*Math.asin(Math.min(1,Math.sqrt(GEOMETRY_TOLERANCE/(2*r))));
+  for(let i=1;i<angles.length;i++) {
+    const a=angles[i-1],b=angles[i];if(b<=a)continue;
+    const m=mid(a,b),mx=x+r*Math.cos(m),my=y+r*Math.sin(m);
+    if(mx<rect.x0-.05||mx>rect.x1+.05||my<rect.y0-.05||my>rect.y1+.05)continue;
+    const n=Math.max(1,Math.ceil((b-a)/step));
+    for(let j=0;j<=n;j++) {
+      const t=a+(b-a)*j/n;
+      points.push([Math.max(rect.x0,Math.min(rect.x1,x+r*Math.cos(t))),Math.max(rect.y0,Math.min(rect.y1,y+r*Math.sin(t)))]);
+    }
+  }
+  if(points.length<3)return;
+  const ox=points.reduce((a,p)=>a+p[0],0)/points.length,oy=points.reduce((a,p)=>a+p[1],0)/points.length;
+  points.sort((a,b)=>Math.atan2(a[1]-oy,a[0]-ox)-Math.atan2(b[1]-oy,b[0]-ox));
+  builder.polygon(points);
+}
+function coverageSegment(builder,x,y,r,X,Y,R,v) {
+  visibleDisk(builder,x,y,r,v);if(builder.out.covered)return;
+  visibleDisk(builder,X,Y,R,v);if(builder.out.covered)return;
+  const dx=X-x,dy=Y-y,len=Math.hypot(dx,dy);
+  if(!len)return;
+  const nx=-dy/len,ny=dx/len;
+  builder.polygon(clipPolygon([[x+nx*r,y+ny*r],[x-nx*r,y-ny*r],[X-nx*R,Y-ny*R],[X+nx*R,Y+ny*R]],v.clip));
+}
+function* emitCurve(builder,q,v,native) {
+  const stack=[q],r=q[2],margin=r+2;
+  const clip={x0:-margin,y0:-margin,x1:v.w+margin,y1:v.h+margin};
+  while(stack.length&&!builder.out.covered) {
+    const p=stack.pop();yield;
+    if(!p.every(Number.isFinite)||hullOutside(p,v)){builder.gap();continue;}
+    const [x,y,a,X,Y,b,u,t,c]=p;
+    if(native&&safeValues(x-margin,y-margin,x+margin,y+margin,X-margin,Y-margin,X+margin,Y+margin,u-margin,t-margin,u+margin,t+margin)) {
+      builder.quad(x,y,X,Y,u,t);continue;
+    }
+    if(!native) {
+      if(diskCovers(x,y,a,v)||diskCovers(u,t,c,v)||diskCovers(mid(mid(x,X),mid(X,u)),mid(mid(y,Y),mid(Y,t)),mid(mid(a,b),mid(b,c)),v)){
+        builder.out.covered=true;break;
+      }
+    }
+    const flat=Math.hypot((X-x)-(u-X),(Y-y)-(t-Y)),widthFlat=Math.abs((b-a)-(c-b));
+    if(Math.max(flat,widthFlat)<=GEOMETRY_TOLERANCE) {
+      if(native) {
+        const l=clipLine(x,y,u,t,clip);
+        if(l)builder.segment(...l);else builder.gap();
+      } else coverageSegment(builder,x,y,a,u,t,c,v);
+    } else {
+      const [l,rq]=splitQuadratic(p);
+      // If rounding prevents further splitting, no representable refinement
+      // exists at this magnitude. Consume the chord instead of looping forever.
+      if(l.every((n,i)=>n===p[i])||rq.every((n,i)=>n===p[i])) {
+        if(native){const line=clipLine(x,y,u,t,clip);if(line)builder.segment(...line);else builder.gap();}
+        else coverageSegment(builder,x,y,a,u,t,c,v);
+      } else stack.push(rq,l);
+    }
+  }
+}
+function* compileStroke(s,v,out) {
+  const r=s.width*v.scale/2;
+  const native=!s.pen&&r>0&&r*2<=CANVAS_LIMIT&&Math.max(v.w,v.h)+2*r+4<=CANVAS_LIMIT;
+  out.stroke=native;out.width=r*2;
+  const builder=new DevicePath(out,native);out.builder=builder;
+  const px0=projectionAxis(s.x,v.cx,0,v.scale,v.w/2),py0=projectionAxis(s.y,v.cy,0,v.scale,v.h/2);
+  if(s.count===1) {
+    out.stroke=false;
+    visibleDisk(builder,px0(0),py0(0),s.pen?s.lastR*v.scale:r,v);
+  } else {
+    let previous=-2;
+    for(const {b,i} of visibleBlocks(s,v)) {
+      if(i!==previous+1)builder.gap();previous=i;
+      const px=projectionAxis(s.x,v.cx,b.ox,v.scale,v.w/2),py=projectionAxis(s.y,v.cy,b.oy,v.scale,v.h/2);
+      for(let j=0;j<b.count&&!out.covered;j++) {
+        const d=b.data,k=j*(s.pen?9:6);
+        const q=s.pen?[px(d[k]),py(d[k+1]),d[k+2]*v.scale,px(d[k+3]),py(d[k+4]),d[k+5]*v.scale,px(d[k+6]),py(d[k+7]),d[k+8]*v.scale]:
+          [px(d[k]),py(d[k+1]),r,px(d[k+2]),py(d[k+3]),r,px(d[k+4]),py(d[k+5]),r];
+        yield* emitCurve(builder,q,v,native);
+      }
+      if(out.covered)break;
+    }
+    if(s===drawing&&!out.covered) {
+      const x=px0(s.midX),y=py0(s.midY),X=px0(s.lastX),Y=py0(s.lastY);
+      const a=s.pen?s.midR*v.scale:r,b=s.pen?s.lastR*v.scale:r;
+      yield* emitCurve(builder,[x,y,a,mid(x,X),mid(y,Y),mid(a,b),X,Y,b],v,native);
+    }
+  }
+  builder.flush();out.builder=null;out.done=true;
+  if(out.covered)out.paths.length=0;
+}
+let strokeCache=new Map(),strokeViewKey='';
+function deviceView(z) {
+  const w=canvas.width,h=canvas.height;
+  return {cx,cy,w,h,scale:z*dpr,workAdvanced:false,clip:{x0:-2,y0:-2,x1:w+2,y1:h+2}};
+}
+function prepareStroke(s,v,deadline) {
+  let out=strokeCache.get(s);
+  if(!out||out.revision!==s.revision) {
+    out={revision:s.revision,paths:[],done:false,covered:false,builder:null};
+    out.work=compileStroke(s,v,out);strokeCache.set(s,out);
+  }
+  if(!out.done) {
+    // Reserve at least one unit of progress for a pending job per frame,
+    // even if painting earlier cached objects already exhausted the budget.
+    while(!out.done&&(!v.workAdvanced||performance.now()<deadline)) {
+      v.workAdvanced=true;
+      for(let i=0;i<16&&!out.done;i++)if(out.work.next().done)out.done=true;
+    }
+  }
+  return out;
+}
+function paintStroke(s,v,out) {
+  if(!out?.done)throw Error('Cannot paint incomplete stroke');
+  ctx.fillStyle=ctx.strokeStyle=s.color;
+  if(out.covered){ctx.fillRect(0,0,v.w,v.h);return;}
+  if(out.stroke&&safeValues(out.width)&&out.width>0)ctx.lineWidth=out.width;
+  for(const p of out.paths)out.stroke?ctx.stroke(p):ctx.fill(p);
+}
+function newStroke(e) {
+  const p=world(e.clientX,e.clientY),z=zoom();
+  if(!Number.isFinite(p.x)||!Number.isFinite(p.y))return;
+  const s={x:p.x,y:p.y,width:followScreen?brushWidth/z:brushWidth,color,blocks:[],blockTree:null,revision:0,
+    captureX:e.clientX,captureY:e.clientY,captureZoom:z,count:1,lastX:0,lastY:0,midX:0,midY:0,
+    minX:0,minY:0,maxX:0,maxY:0,id:e.pointerId,pen:e.pointerType==='pen'};
+  s.pressure=pressureOf(e);s.lastR=s.midR=s.pen?radiusAt(s,s.pressure):s.width/2;
+  drawing=s;sceneRevision++;
+}
+function append(e) {
+  if(!drawing)return;
+  const s=drawing,x=(e.clientX-s.captureX)/s.captureZoom,y=(e.clientY-s.captureY)/s.captureZoom;
+  if(!Number.isFinite(x)||!Number.isFinite(y))return;
+  const pressure=s.pen?pressureOf(e,s.pressure):.5;
+  if(Math.hypot(x-s.lastX,y-s.lastY)*s.captureZoom<.2&&(!s.pen||Math.abs(pressure-s.pressure)<.025))return;
+  const mx=mid(s.lastX,x),my=mid(s.lastY,y),r=s.pen?radiusAt(s,pressure):s.width/2,mr=mid(s.lastR,r);
+  if(s.count===1)addStraight(s,0,0,s.lastR,mx,my,mr);
+  else addCurve(s,s.midX,s.midY,s.midR,s.lastX,s.lastY,s.lastR,mx,my,mr);
+  s.midX=mx;s.midY=my;s.midR=mr;s.lastX=x;s.lastY=y;s.lastR=r;s.pressure=pressure;s.count++;sceneRevision++;
+  s.minX=Math.min(s.minX,x);s.maxX=Math.max(s.maxX,x);s.minY=Math.min(s.minY,y);s.maxY=Math.max(s.maxY,y);
+}
+function finishStroke() {
+  if(!drawing)return;
+  const s=drawing;
+  if(s.count>1)addStraight(s,s.midX,s.midY,s.midR,s.lastX,s.lastY,s.lastR);
+  for(const b of s.blocks)if(b.count<BLOCK_SIZE)b.data=b.data.slice(0,b.count*(s.pen?9:6));
+  if(s.blocks.length>4)s.blockTree=makeBlockTree(s.blocks);
+  s.revision++;
+  addObject(s);record({type:'stroke',stroke:s});drawing=null;invalidate();
+}
+function moveLeft(e) {
+  if(!left) return;
+  if(!drawing && (Math.hypot(e.clientX-left.clientX,e.clientY-left.clientY)>=DRAG_PX || performance.now()-left.t>=HOLD_MS)) {
+    flushClick(); newStroke(left);
+  }
+  if(drawing) append(e);
+}
+function moveRight(e) {
+  const dx=e.clientX-right.x, dy=e.clientY-right.y;
+  if (!right.drag && Math.hypot(dx,dy)>=DRAG_PX) { right.drag=true; canvas.classList.add('panning'); }
+  if(right.drag) {
+    const a={wx:right.wx,wy:right.wy,x:e.clientX,y:e.clientY};
+    const next=Math.min(logZoom,zoomLimitLog(anchorZoomLimit(a)));
+    if(applyAnchoredZoom(a,next)){
+      right.px=a.x;right.py=a.y;targetLog=logZoom;invalidate();
+    }
+  }
+}
+canvas.addEventListener('contextmenu', e=>e.preventDefault());
+canvas.addEventListener('pointerdown', e=>{
+  if(e.button!==0 && e.button!==2) return;
+  e.preventDefault();
+  if(editing){editor.focus({preventScroll:true});return;}
+  if (!panel.hidden || !widthPanel.hidden) openPanel(null);
+  if (e.button===0 && !right && !left) {
+    stopZoom(); canvas.setPointerCapture(e.pointerId);
+    left={pointerId:e.pointerId,clientX:e.clientX,clientY:e.clientY,pressure:e.pressure,pointerType:e.pointerType,t:performance.now()};
+  }
+  if (e.button===2 && !left && !right) { flushClick(); stopZoom(); canvas.setPointerCapture(e.pointerId); const p=world(e.clientX,e.clientY); right={id:e.pointerId,x:e.clientX,y:e.clientY,px:e.clientX,py:e.clientY,wx:p.x,wy:p.y,t:performance.now(),drag:false}; }
+});
+canvas.addEventListener('pointermove', e=>{
+  if (left?.pointerId===e.pointerId) {
+    if (!(e.buttons&1)) { finishStroke(); left=null; return; }
+    const samples=e.getCoalescedEvents?.();
+    for(const p of samples||[]) moveLeft(p);
+    moveLeft(e);
+    if(drawing) invalidate();
+  } else if (right?.id===e.pointerId) moveRight(e);
+});
+canvas.addEventListener('pointerup', e=>{
+  if (left?.pointerId===e.pointerId && e.button===0) {
+    moveLeft(e);
+    if(drawing) finishStroke(); else leftClick(e);
+    left=null;
+  }
+  if (right?.id===e.pointerId && e.button===2) {
+    moveRight(e);
+    if (!right.drag) { if(performance.now()-right.t>=HOLD_MS) clearBoard(); else undo(); }
+    right=null; canvas.classList.remove('panning'); resetRefinementFailures(); invalidate();
+  }
+});
+function cancel(e) { if(left?.pointerId===e.pointerId) {finishStroke();left=null;} if(right?.id===e.pointerId){right=null;canvas.classList.remove('panning');} }
+canvas.addEventListener('pointercancel',cancel); canvas.addEventListener('lostpointercapture',cancel);
+window.addEventListener('blur',()=>{ finishStroke(); left=null; right=null; canvas.classList.remove('panning'); });
+canvas.addEventListener('wheel', e=>{
+  e.preventDefault(); if(left || right || editing) return; flushClick();
+  const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?H:1);
+  const p=world(e.clientX,e.clientY);
+  if(!Number.isFinite(p.x)||!Number.isFinite(p.y))return;
+  anchor={x:e.clientX,y:e.clientY,wx:p.x,wy:p.y};
+  const limit=zoomLimitLog(anchorZoomLimit(anchor));
+  // Clamp both the current and queued zoom before applying new wheel input.
+  if(logZoom>limit&&!applyAnchoredZoom(anchor,limit)){stopZoom();return;}
+  targetLog=Math.max(MIN_LOG,Math.min(limit,Math.min(targetLog,limit)-Math.max(-400,Math.min(400,delta))*0.0017));
+  invalidate();
+},{passive:false});
+window.addEventListener('resize',resize); resize();
+</script>
+</body>
+</html>
