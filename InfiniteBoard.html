@@ -124,11 +124,27 @@ toggle.addEventListener('click', () => openPanel(panel.hidden ? panel : null));
 widthToggle.addEventListener('click', () => openPanel(widthPanel.hidden ? widthPanel : null));
 controls.addEventListener('contextmenu', e => e.preventDefault());
 
-const MIN_ZOOM=1e-6, MAX_ZOOM=1e6;
+const MIN_ZOOM=1e-12, MAX_ZOOM=1e6;
 const MIN_LOG=Math.log(MIN_ZOOM);
 // Four coordinate-rounding units must fit in 1/16 CSS pixel.
 // Use a continuous upper bound on binary64 ULP, rather than binade steps.
 const PRECISION_SPAN=(1/16)/(4*Number.EPSILON);
+// Keep the world period independent of the zoom range.
+const WORLD_RADIUS=2**46*(1e6-1), WORLD_PERIOD=2*WORLD_RADIUS;
+function wrapAxis(x) {
+  if(x>=-WORLD_RADIUS&&x<WORLD_RADIUS)return x;
+  const r=x%WORLD_PERIOD;
+  return r>=WORLD_RADIUS?r-WORLD_PERIOD:r< -WORLD_RADIUS?r+WORLD_PERIOD:r;
+}
+function addWrapped(origin,offset) {
+  const x=origin+offset;
+  if(x>=-WORLD_RADIUS&&x<WORLD_RADIUS)return x;
+  return wrapAxis(wrapAxis(x)+sumError(origin,offset,x));
+}
+function captureAnchor(x,y) {
+  const z=zoom(),dx=(x-W/2)/z,dy=(y-H/2)/z;
+  return {x,y,baseX:cx,baseY:cy,dx,dy,wx:addWrapped(cx,dx),wy:addWrapped(cy,dy)};
+}
 function maxZoomAt(ax,ay,px,py) {
   const lx=Math.max(Math.abs(px),Math.abs(W-px));
   const ly=Math.max(Math.abs(py),Math.abs(H-py));
@@ -143,7 +159,7 @@ function centerZoomLimit() { return maxZoomAt(cx,cy,W/2,H/2); }
 function anchorZoomLimit(a) { return maxZoomAt(a.wx,a.wy,a.x,a.y); }
 function applyAnchoredZoom(a,nextLog) {
   const z=Math.exp(nextLog);
-  const x=a.wx-(a.x-W/2)/z,y=a.wy-(a.y-H/2)/z;
+  const x=addWrapped(a.baseX,a.dx-(a.x-W/2)/z),y=addWrapped(a.baseY,a.dy-(a.y-H/2)/z);
   if(!Number.isFinite(x)||!Number.isFinite(y))return false;
   cx=x;cy=y;logZoom=nextLog;
   return true;
@@ -163,19 +179,38 @@ function coordinateULP(n) {
 let W = 0, H = 0, dpr = 1, cx = 0, cy = 0, logZoom = 0, targetLog = 0;
 let anchor = null, frame = 0, lastFrame = 0;
 let strokes = [], nextOrder = 0, sceneRevision=0, renderJob=null;
-// Dynamic, height-balanced AABB tree. Bounds are in world space; ordering is
-// independent of the tree, so overpainting always follows insertion order.
-function boxOf(s) {
-  const pad=(s.width||0)*(s.pen?1.8:1)/2;
-  const ex=4*Number.EPSILON*Math.max(1,Math.abs(s.x),Math.abs(s.minX),Math.abs(s.maxX),pad);
-  const ey=4*Number.EPSILON*Math.max(1,Math.abs(s.y),Math.abs(s.minY),Math.abs(s.maxY),pad);
-  return {x0:s.x+s.minX-pad-ex,y0:s.y+s.minY-pad-ey,x1:s.x+s.maxX+pad+ex,y1:s.y+s.maxY+pad+ey};
+function splitPeriodicAxis(origin,min,max,pad) {
+  // Round bounds outwards before splitting. Even an endpoint rounded across
+  // the seam must leave the actual geometry inside the indexed fragments.
+  const error=4*Number.EPSILON*Math.max(1,Math.abs(origin),Math.abs(min),Math.abs(max),pad);
+  const a=origin+(min-pad-error),b=origin+(max+pad+error);
+  if(!Number.isFinite(a)||!Number.isFinite(b)||b<a||b-a>=WORLD_PERIOD)
+    throw new RangeError('Periodic bounds must span less than one world period');
+  if(a>=-WORLD_RADIUS&&b<WORLD_RADIUS)return [{lo:a,hi:b,period:0}];
+  const lo=wrapAxis(a),hi=wrapAxis(b);
+  const first=Math.round((a-lo)/WORLD_PERIOD),last=Math.round((b-hi)/WORLD_PERIOD);
+  if(first===last)return [{lo,hi,period:first}];
+  return [
+    {lo,hi:WORLD_RADIUS,period:first},
+    {lo:-WORLD_RADIUS,hi,period:last}
+  ];
+}
+function splitPeriodicBounds(x,y,minX,minY,maxX,maxY,pad=0) {
+  const xs=splitPeriodicAxis(x,minX,maxX,pad),ys=splitPeriodicAxis(y,minY,maxY,pad),out=[];
+  for(const a of xs)for(const b of ys) {
+    out.push({box:{x0:a.lo,y0:b.lo,x1:a.hi,y1:b.hi},periodX:a.period,periodY:b.period});
+  }
+  return out;
+}
+function objectBounds(s) {
+  return splitPeriodicBounds(s.x,s.y,s.minX,s.minY,s.maxX,s.maxY,(s.width||0)*(s.pen?1.8:1)/2);
 }
 function union(a,b) {
   return {x0:Math.min(a.x0,b.x0),y0:Math.min(a.y0,b.y0),x1:Math.max(a.x1,b.x1),y1:Math.max(a.y1,b.y1)};
 }
 const perimeter=b=>2*((b.x1-b.x0)+(b.y1-b.y0));
 const intersects=(a,b)=>a.x0<=b.x1&&a.x1>=b.x0&&a.y0<=b.y1&&a.y1>=b.y0;
+// The dynamic AABB tree indexes canonical fragments, not drawing objects.
 class SpatialIndex {
   root=null;
   counts={stroke:0,text:0,math:0};
@@ -206,11 +241,14 @@ class SpatialIndex {
   refit(n) {
     while(n) { this.fix(n); n=this.balance(n).parent; }
   }
-  add(s) {
+  add(s,fragments=objectBounds(s)) {
     const kind=s.kind||'stroke';
-    const leaf={s,box:boxOf(s),h:0,parent:null,kind};
+    const leaves=fragments.map(fragment=>({...fragment,s,h:0,parent:null}));
+    for(const leaf of leaves)this.insertLeaf(leaf);
     this.counts[kind]++;
-    s.index=this; s.leaf=leaf;
+    s.index=this; s.indexEntry={kind,leaves};
+  }
+  insertLeaf(leaf) {
     if(!this.root) {this.root=leaf;return;}
     let n=this.root;
     while(n.a) {
@@ -224,28 +262,54 @@ class SpatialIndex {
   }
   remove(s) {
     if(s.index!==this) return;
-    const leaf=s.leaf,p=leaf.parent;
-    this.counts[leaf.kind]--;
+    const {kind,leaves}=s.indexEntry;
+    for(const leaf of leaves)this.removeLeaf(leaf);
+    this.counts[kind]--;
+    s.index=s.indexEntry=null;
+  }
+  removeLeaf(leaf) {
+    const p=leaf.parent;
     if(!p) this.root=null;
     else {
       const sibling=p.a===leaf?p.b:p.a,grand=p.parent;
       this.replace(p,sibling); this.refit(grand);
     }
-    s.index=s.leaf=null;
   }
-  update(s) { if(s.index===this) { this.remove(s); this.add(s); } }
+  update(s) {
+    if(s.index!==this)return;
+    const fragments=objectBounds(s);
+    this.remove(s);this.add(s,fragments);
+  }
   query(box) {
     const found=[], stack=this.root?[this.root]:[];
     while(stack.length) {
       const n=stack.pop();
       if(!intersects(n.box,box)) continue;
-      if(n.s) found.push(n.s); else stack.push(n.a,n.b);
+      if(n.s) found.push(n); else stack.push(n.a,n.b);
     }
     return found;
   }
 }
+function visibleImages(v,active=null) {
+  const x=(v.w/2+2)/v.scale,y=(v.h/2+2)/v.scale;
+  const queries=splitPeriodicBounds(v.cx,v.cy,-x,-y,x,y);
+  const pending=active?objectBounds(active):[],images=new Map();
+  function addImage(s,fragment,query) {
+    // Both fragments were translated into the canonical domain.
+    const periodX=query.periodX-fragment.periodX,periodY=query.periodY-fragment.periodY;
+    const key=`${s===active?'active':s.order}:${periodX},${periodY}`;
+    if(!images.has(key))images.set(key,{s,periodX,periodY,key});
+  }
+  for(const query of queries) {
+    for(const leaf of spatial.query(query.box))addImage(leaf.s,leaf,query);
+    for(const fragment of pending)if(intersects(fragment.box,query.box))addImage(active,fragment,query);
+  }
+  const order=s=>s===active?nextOrder:s.order;
+  return [...images.values()].sort((a,b)=>order(a.s)-order(b.s)||
+    a.periodX-b.periodX||a.periodY-b.periodY);
+}
 let spatial=new SpatialIndex();
-function addObject(s) { s.order=nextOrder++; strokes.push(s); spatial.add(s); sceneRevision++; }
+function addObject(s) { spatial.add(s); s.order=nextOrder++; strokes.push(s); sceneRevision++; }
 const undoStack = [], redoStack = [];
 const HOLD_MS = 400, DRAG_PX = 4, DOUBLE_MS = 350, DOUBLE_PX = 8;
 const TEXT_SIZE = 24, TEXT_FONT = '24px system-ui, sans-serif';
@@ -269,7 +333,10 @@ function clearBoard() {
   record({type:'clear',before:strokes,index:spatial}); strokes=[]; spatial=new SpatialIndex(); sceneRevision++; invalidate();
 }
 const zoom = () => Math.exp(logZoom);
-const world = (x,y) => ({x:cx + (x-W/2)/zoom(), y:cy + (y-H/2)/zoom()});
+function world(x,y) {
+  const z=zoom();
+  return {x:addWrapped(cx,(x-W/2)/z),y:addWrapped(cy,(y-H/2)/z)};
+}
 const debugPanel=document.querySelector('#debug-panel');
 let debugPointer=null,debugFrame=0,lastVisible=0,lastRenderMs=null;
 function updateDebug() {
@@ -280,7 +347,7 @@ function updateDebug() {
   const fmtZoom=n=>n<0.001?n.toExponential(6):fmt(n);
   const fmtExtent=n=>n<0.01?n.toExponential(3):fmt(n,n<1?3:2);
   const rawLimit=anchor?anchorZoomLimit(anchor):right?.drag?
-    maxZoomAt(right.wx,right.wy,right.px,right.py):centerZoomLimit();
+    maxZoomAt(right.anchor.wx,right.anchor.wy,right.px,right.py):centerZoomLimit();
   const info=[
     'Camera: '+fmt(cx)+', '+fmt(cy),
     'Cursor: '+(p?fmt(p.x)+', '+fmt(p.y):'N/A'),
@@ -338,7 +405,7 @@ function resize() {
   stopZoom();constrainCenterZoom();targetLog=logZoom;
   if(right) {
     // Resize keeps the current center; rebase the held point to this viewport.
-    const p=world(right.px,right.py);right.wx=p.x;right.wy=p.y;
+    right.anchor=captureAnchor(right.px,right.py);
   }
   dpr=Math.min(devicePixelRatio||1,(CANVAS_LIMIT-8)/Math.max(1,W,H),Math.sqrt(64*1024*1024/Math.max(1,W*H)));
   canvas.width = Math.round(W*dpr); canvas.height = Math.round(H*dpr);
@@ -367,13 +434,11 @@ function render(now) {
   // finish and present the previous view before catching up to the latest.
   if(renderJob&&renderJob.revision!==sceneRevision)renderJob=null;
   if(!renderJob) {
-    const query={x0:cx-W/(2*z),y0:cy-H/(2*z),x1:cx+W/(2*z),y1:cy+H/(2*z)};
-    const visible=spatial.query(query).sort((a,b)=>a.order-b.order);
-    lastVisible=visible.length;
-    if(drawing)visible.push(drawing);
+    const visible=visibleImages(requested,drawing);
+    lastVisible=new Set(visible.filter(({s})=>s!==drawing).map(({s})=>s)).size;
     if(key!==strokeViewKey){strokeViewKey=key;strokeCache.clear();}
-    const live=new Set(visible);
-    for(const s of strokeCache.keys())if(!live.has(s))strokeCache.delete(s);
+    const live=new Set(visible.map(image=>image.key));
+    for(const cached of strokeCache.keys())if(!live.has(cached))strokeCache.delete(cached);
     renderJob={view:requested,key,revision:sceneRevision,visible};
   }
   const job=renderJob,v=job.view,deadline=performance.now()+GEOMETRY_BUDGET_MS;
@@ -381,8 +446,8 @@ function render(now) {
   let ready=true;
   // Preparation is not allowed to write to the visible canvas. In particular
   // a partially traversed thick stroke may later cover the entire viewport.
-  for(const s of job.visible)if(s.kind!=='math'&&s.kind!=='text') {
-    if(!prepareStroke(s,v,deadline).done)ready=false;
+  for(const image of job.visible)if(image.s.kind!=='math'&&image.s.kind!=='text') {
+    if(!prepareStroke(image,v,deadline).done)ready=false;
   }
   if(ready) {
     // Publish only a whole frame. The canvas retains its previous complete
@@ -390,14 +455,15 @@ function render(now) {
     ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#000';ctx.fillRect(0,0,v.w,v.h);
     ctx.lineCap=ctx.lineJoin='round';
     const refinements=[];
-    for(const s of job.visible) {
+    for(const {s,periodX,periodY,key} of job.visible) {
       if(s.kind==='math'||s.kind==='text') {
-        const px=projectionAxis(s.x,v.cx,0,v.scale,v.w/2)(0),py=projectionAxis(s.y,v.cy,0,v.scale,v.h/2)(0);
+        const px=projectionAxis(s.x,v.cx,0,v.scale,v.w/2,periodX)(0);
+        const py=projectionAxis(s.y,v.cy,0,v.scale,v.h/2,periodY)(0);
         const scale=s.fontSize/TEXT_SIZE*v.scale;
         if(![px,py,scale].every(Number.isFinite)||scale<=0)continue;
         if(s.kind==='math')drawRasterObject(s,s,scale,px,py,refinements);
         else drawTextObject(s,scale,px,py,refinements);
-      } else paintStroke(s,v,strokeCache.get(s));
+      } else paintStroke(s,v,strokeCache.get(key));
     }
     renderJob=null;
     if(job.key===key)scheduleRefinement(refinements);
@@ -424,7 +490,9 @@ function leftClick(e) {
   pendingClick={x:e.clientX,y:e.clientY,t,timer:setTimeout(()=>flushClick(),DOUBLE_MS)};
 }
 function positionEditor() {
-  const x=(editing.x-cx)*zoom()+W/2, y=(editing.y-cy)*zoom()+H/2;
+  const z=zoom();
+  const x=projectionAxis(editing.x,cx,0,z,W/2,nearestPeriod(editing.x,cx))(0);
+  const y=projectionAxis(editing.y,cy,0,z,H/2,nearestPeriod(editing.y,cy))(0);
   ctx.font=TEXT_FONT;
   const w=Math.min(Math.max(160,ctx.measureText(editor.value).width+32),Math.max(1,W-12));
   editor.style.width=w+'px';
@@ -631,7 +699,7 @@ async function refineFormula() {
 }
 function resetRefinementFailures() {
   // Failures/evictions may be retried after a view change, not on each frame.
-  for(const s of spatial.query({x0:cx-W/(2*zoom()),y0:cy-H/(2*zoom()),x1:cx+W/(2*zoom()),y1:cy+H/(2*zoom())})) s.refineFailed=false;
+  for(const {s} of visibleImages(deviceView(zoom())))s.refineFailed=false;
 }
 async function renderFormula(s,latex) {
   try {
@@ -651,14 +719,16 @@ async function renderFormula(s,latex) {
     standaloneStyle.textContent='[data-frame],[data-line]{stroke-width:70px;fill:none}.mjx-dashed{stroke-dasharray:140}.mjx-dotted{stroke-linecap:round;stroke-dasharray:0,140}path[data-c]{stroke-width:3px}';
     svg.prepend(standaloneStyle);
     const targetPx=s.targetWidth/(s.fontSize/TEXT_SIZE);
+    const unit=s.targetWidth/width;
+    const bounds={minX:0,minY:0,maxX:s.targetWidth,maxY:height*unit};
+    objectBounds({x:s.x,y:s.y,...bounds});
     const master=svg.cloneNode(true);
     const base={svgMaster:master,svgView:view,mathWidth:width,mathHeight:height};
     const raster=await makeRaster(base,{x:0,y:0,w:width,h:height},Math.max(4,4*targetPx/width));
-    const unit=s.targetWidth/width;
     const oldTile=tileCache.get(s);
     if(oldTile){tilePixels-=oldTile.pixels;tileCache.delete(s);}
     s.textRaster=null;s.refineFailed=false;
-    Object.assign(s,base,{kind:'math',image:raster.image,fontSize:TEXT_SIZE*unit,minX:0,minY:0,maxX:s.targetWidth,maxY:height*unit});
+    Object.assign(s,base,bounds,{kind:'math',image:raster.image,fontSize:TEXT_SIZE*unit});
   } catch(e) {
     const message=String(e?.message||e||'未知错误').replace(/\s+/g,' ').slice(0,180);
     s.kind='text';s.color='#ff4545';s.mathError=message;
@@ -704,10 +774,19 @@ function sumError(a,b,s) {
   const t=s-a;
   return (a-(s-t))+(b-t);
 }
-function projectionAxis(origin,camera,block,scale,center) {
+function nearestPeriod(origin,camera) {
+  const d=origin-camera;
+  return d>=WORLD_RADIUS?-1:d< -WORLD_RADIUS?1:0;
+}
+function periodicDelta(origin,camera,period) {
   const a=origin-camera,ae=sumError(origin,-camera,a);
-  const b=a+block,be=sumError(a,block,b);
-  const low=ae+be;
+  if(!period)return [a,ae];
+  const shift=period*WORLD_PERIOD,b=a+shift;
+  return [b,ae+sumError(a,shift,b)];
+}
+function projectionAxis(origin,camera,block,scale,center,period=0) {
+  const [a,ae]=periodicDelta(origin,camera,period),b=a+block;
+  const low=ae+sumError(a,block,b);
   return p=>{
     const t=b+p;
     return (t+(low+sumError(b,p,t)))*scale+center;
@@ -755,8 +834,7 @@ function makeBlockTree(blocks) {
 function projectedBoxVisible(box,px,py,v) {
   return !(px(box.x1)<-2||px(box.x0)>v.w+2||py(box.y1)<-2||py(box.y0)>v.h+2);
 }
-function visibleBlocks(s,v) {
-  const px=projectionAxis(s.x,v.cx,0,v.scale,v.w/2),py=projectionAxis(s.y,v.cy,0,v.scale,v.h/2);
+function visibleBlocks(s,v,px,py) {
   if(!s.blockTree) return s.blocks.map((b,i)=>({b,i})).filter(e=>projectedBoxVisible(boundsOfBlock(e.b),px,py,v));
   const out=[],stack=[s.blockTree];
   while(stack.length) {
@@ -940,20 +1018,22 @@ function* emitCurve(builder,q,v,native) {
     }
   }
 }
-function* compileStroke(s,v,out) {
+function* compileStroke({s,periodX,periodY},v,out) {
   const r=s.width*v.scale/2;
   const native=!s.pen&&r>0&&r*2<=CANVAS_LIMIT&&Math.max(v.w,v.h)+2*r+4<=CANVAS_LIMIT;
   out.stroke=native;out.width=r*2;
   const builder=new DevicePath(out,native);out.builder=builder;
-  const px0=projectionAxis(s.x,v.cx,0,v.scale,v.w/2),py0=projectionAxis(s.y,v.cy,0,v.scale,v.h/2);
+  const px0=projectionAxis(s.x,v.cx,0,v.scale,v.w/2,periodX);
+  const py0=projectionAxis(s.y,v.cy,0,v.scale,v.h/2,periodY);
   if(s.count===1) {
     out.stroke=false;
     visibleDisk(builder,px0(0),py0(0),s.pen?s.lastR*v.scale:r,v);
   } else {
     let previous=-2;
-    for(const {b,i} of visibleBlocks(s,v)) {
+    for(const {b,i} of visibleBlocks(s,v,px0,py0)) {
       if(i!==previous+1)builder.gap();previous=i;
-      const px=projectionAxis(s.x,v.cx,b.ox,v.scale,v.w/2),py=projectionAxis(s.y,v.cy,b.oy,v.scale,v.h/2);
+      const px=projectionAxis(s.x,v.cx,b.ox,v.scale,v.w/2,periodX);
+      const py=projectionAxis(s.y,v.cy,b.oy,v.scale,v.h/2,periodY);
       for(let j=0;j<b.count&&!out.covered;j++) {
         const d=b.data,k=j*(s.pen?9:6);
         const q=s.pen?[px(d[k]),py(d[k+1]),d[k+2]*v.scale,px(d[k+3]),py(d[k+4]),d[k+5]*v.scale,px(d[k+6]),py(d[k+7]),d[k+8]*v.scale]:
@@ -976,11 +1056,12 @@ function deviceView(z) {
   const w=canvas.width,h=canvas.height;
   return {cx,cy,w,h,scale:z*dpr,workAdvanced:false,clip:{x0:-2,y0:-2,x1:w+2,y1:h+2}};
 }
-function prepareStroke(s,v,deadline) {
-  let out=strokeCache.get(s);
-  if(!out||out.revision!==s.revision) {
-    out={revision:s.revision,paths:[],done:false,covered:false,builder:null};
-    out.work=compileStroke(s,v,out);strokeCache.set(s,out);
+function prepareStroke(image,v,deadline) {
+  const {s,key}=image;
+  let out=strokeCache.get(key);
+  if(!out||out.s!==s||out.revision!==s.revision) {
+    out={s,revision:s.revision,paths:[],done:false,covered:false,builder:null};
+    out.work=compileStroke(image,v,out);strokeCache.set(key,out);
   }
   if(!out.done) {
     // Reserve at least one unit of progress for a pending job per frame,
@@ -1040,7 +1121,7 @@ function moveRight(e) {
   const dx=e.clientX-right.x, dy=e.clientY-right.y;
   if (!right.drag && Math.hypot(dx,dy)>=DRAG_PX) { right.drag=true; canvas.classList.add('panning'); }
   if(right.drag) {
-    const a={wx:right.wx,wy:right.wy,x:e.clientX,y:e.clientY};
+    const a={...right.anchor,x:e.clientX,y:e.clientY};
     const next=Math.min(logZoom,zoomLimitLog(anchorZoomLimit(a)));
     if(applyAnchoredZoom(a,next)){
       right.px=a.x;right.py=a.y;targetLog=logZoom;invalidate();
@@ -1057,7 +1138,11 @@ canvas.addEventListener('pointerdown', e=>{
     stopZoom(); canvas.setPointerCapture(e.pointerId);
     left={pointerId:e.pointerId,clientX:e.clientX,clientY:e.clientY,pressure:e.pressure,pointerType:e.pointerType,t:performance.now()};
   }
-  if (e.button===2 && !left && !right) { flushClick(); stopZoom(); canvas.setPointerCapture(e.pointerId); const p=world(e.clientX,e.clientY); right={id:e.pointerId,x:e.clientX,y:e.clientY,px:e.clientX,py:e.clientY,wx:p.x,wy:p.y,t:performance.now(),drag:false}; }
+  if (e.button===2 && !left && !right) {
+    flushClick();stopZoom();canvas.setPointerCapture(e.pointerId);
+    const x=e.clientX,y=e.clientY;
+    right={id:e.pointerId,x,y,px:x,py:y,anchor:captureAnchor(x,y),t:performance.now(),drag:false};
+  }
 });
 canvas.addEventListener('pointermove', e=>{
   if (left?.pointerId===e.pointerId) {
@@ -1086,9 +1171,9 @@ window.addEventListener('blur',()=>{ finishStroke(); left=null; right=null; canv
 canvas.addEventListener('wheel', e=>{
   e.preventDefault(); if(left || right || editing) return; flushClick();
   const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?H:1);
-  const p=world(e.clientX,e.clientY);
-  if(!Number.isFinite(p.x)||!Number.isFinite(p.y))return;
-  anchor={x:e.clientX,y:e.clientY,wx:p.x,wy:p.y};
+  const a=captureAnchor(e.clientX,e.clientY);
+  if(!Number.isFinite(a.wx)||!Number.isFinite(a.wy))return;
+  anchor=a;
   const limit=zoomLimitLog(anchorZoomLimit(anchor));
   // Clamp both the current and queued zoom before applying new wheel input.
   if(logZoom>limit&&!applyAnchoredZoom(anchor,limit)){stopZoom();return;}
