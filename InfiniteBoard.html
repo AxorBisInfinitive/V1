@@ -9,30 +9,18 @@
   html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; color: #eee; font: 13px system-ui, sans-serif; }
   canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
   canvas.panning { cursor: grabbing; }
-  #text-editor { position: fixed; z-index: 2; min-width: 0; padding: 4px 6px; outline: none; border: 1px solid #777; border-radius: 5px; background: #151515; color: #fff; font: 24px system-ui, sans-serif; }
+  #text-editor {
+    position: fixed; z-index: 2; min-width: 0; padding: 4px 6px;
+    appearance: none; outline: none; border: 0; border-bottom: 1px solid #555;
+    border-radius: 0; background: transparent; color: transparent;
+    caret-color: #fff; mix-blend-mode: difference;
+    font: var(--text-size)/calc(var(--text-size) + 8px) "InfiniteBoard Outline", sans-serif;
+  }
+  #text-editor::selection { background: #3876c766; color: transparent; }
+  #text-editor:focus { border-bottom-color: #888; }
+  #text-editor:read-only { caret-color: transparent; }
+  #text-editor::placeholder { color: #aaa; font: 16px/32px system-ui, sans-serif; opacity: 1; }
   #text-editor[hidden] { display: none; }
-  #controls { position: fixed; top: 16px; left: 16px; user-select: none; }
-  button { font: inherit; color: inherit; cursor: pointer; }
-  .toolbar { display: flex; gap: 8px; }
-  .tool-button { display: grid; place-items: center; width: 38px; height: 38px; background: #151515; border: 1px solid #333; border-radius: 9px; }
-  .tool-button:hover, .tool-button[aria-expanded="true"] { background: #262626; border-color: #555; }
-  #swatch { width: 17px; height: 17px; border-radius: 50%; background: #fff; border: 1px solid #888; }
-  .panel { width: 242px; margin-top: 8px; padding: 16px; border: 1px solid #333; border-radius: 12px; background: #151515; box-shadow: 0 8px 30px #0008; }
-  .panel[hidden] { display: none; }
-  .channel { display: grid; grid-template-columns: 14px 1fr 38px; align-items: center; gap: 10px; margin: 12px 0; }
-  .channel:first-child { margin-top: 0; } .channel:last-child { margin-bottom: 0; }
-  input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
-  input[type=number] { appearance: textfield; width: 100%; text-align: center; background: #222; color: #eee; border: 1px solid #3a3a3a; border-radius: 5px; padding: 5px 0; font: inherit; }
-  input::-webkit-inner-spin-button, input::-webkit-outer-spin-button { appearance: none; }
-  #hex { width: 100%; background: #222; color: #eee; border: 1px solid #3a3a3a; border-radius: 5px; padding: 7px 8px; font: 13px ui-monospace, monospace; }
-  #hex[aria-invalid="true"] { border-color: #e66; }
-  .hex-row { display: grid; grid-template-columns: 34px 1fr; align-items: center; gap: 10px; margin-top: 12px; }
-  .width-row { display: grid; grid-template-columns: 1fr 56px; gap: 10px; align-items: center; margin: 10px 0 15px; }
-  .follow-row { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-  .follow-row input { accent-color: #888; margin: 0; }
-  #width-preview { width: 19px; height: 19px; display: grid; place-items: center; overflow: hidden; }
-  #width-preview span { display: block; width: 19px; height: 2.6px; border-radius: 999px; background: #fff; }
-  #preview { height: 3px; margin-bottom: 16px; background: #fff; border-radius: 2px; }
   #debug-panel { position: fixed; left: 8px; bottom: 8px; z-index: 1; margin: 0; padding: 5px 7px; background: rgba(48,48,48,.78); color: #fff; font: 12px/1.35 ui-monospace, Consolas, monospace; white-space: pre; pointer-events: none; user-select: none; }
   #debug-panel[hidden] { display: none; }
 </style>
@@ -41,90 +29,14 @@
 <canvas id="board" aria-label="无限画板"></canvas>
 <pre id="debug-panel" aria-label="调试信息" hidden></pre>
 <input id="text-editor" type="text" autocomplete="off" spellcheck="false" aria-label="画布文字" hidden>
-<div id="controls">
-  <div class="toolbar">
-    <button class="tool-button" id="toggle" title="画笔颜色" aria-label="画笔颜色" aria-controls="panel" aria-expanded="false"><span id="swatch"></span></button>
-    <button class="tool-button" id="width-toggle" title="画笔粗细" aria-label="画笔粗细" aria-controls="width-panel" aria-expanded="false"><span id="width-preview"><span></span></span></button>
-  </div>
-  <div class="panel" id="panel" hidden>
-    <div id="preview"></div>
-    <label class="channel" style="--accent:#f66">R<input type="range" min="0" max="255" value="255" aria-label="Red"><input type="number" min="0" max="255" value="255" aria-label="Red value"></label>
-    <label class="channel" style="--accent:#6d6">G<input type="range" min="0" max="255" value="255" aria-label="Green"><input type="number" min="0" max="255" value="255" aria-label="Green value"></label>
-    <label class="channel" style="--accent:#69f">B<input type="range" min="0" max="255" value="255" aria-label="Blue"><input type="number" min="0" max="255" value="255" aria-label="Blue value"></label>
-    <label class="hex-row">HEX<input id="hex" type="text" value="#FFFFFF" maxlength="7" spellcheck="false" autocomplete="off" aria-label="HEX color"></label>
-  </div>
-  <div class="panel" id="width-panel" hidden>
-    <label for="width-range">画笔粗细 <span id="width-unit" style="color:#999">px</span></label>
-    <div class="width-row">
-      <input id="width-range" type="range" min="0.5" max="64" step="0.1" value="2.6" style="--accent:#ddd" aria-label="画笔粗细">
-      <input id="width-number" type="number" min="0.5" max="64" step="0.1" value="2.6" aria-label="画笔粗细数值">
-    </div>
-    <label class="follow-row"><input id="follow-screen" type="checkbox" checked>粗细跟随屏幕</label>
-  </div>
-</div>
+<script src="InfiniteBoard.text.js"></script>
+<script src="InfiniteBoard.math.js"></script>
 <script>
 'use strict';
 const canvas = document.querySelector('#board'), ctx = canvas.getContext('2d', {alpha:false});
-const controls = document.querySelector('#controls'), panel = document.querySelector('#panel'), toggle = document.querySelector('#toggle');
-const channels = [...document.querySelectorAll('.channel')];
-const hex = document.querySelector('#hex');
-const widthToggle = document.querySelector('#width-toggle'), widthPanel = document.querySelector('#width-panel');
-const widthRange = document.querySelector('#width-range'), widthNumber = document.querySelector('#width-number');
-const follow = document.querySelector('#follow-screen'), widthUnit = document.querySelector('#width-unit');
-let color = '#ffffff', brushWidth = 2.6, followScreen = true;
-function updateColor(syncHex = true) {
-  color = '#' + channels.map(row => (+row.querySelector('input[type=range]').value).toString(16).padStart(2,'0')).join('');
-  document.querySelector('#swatch').style.background = document.querySelector('#preview').style.background = color;
-  document.querySelector('#width-preview span').style.background = color;
-  if (syncHex) { hex.value = color.toUpperCase(); hex.removeAttribute('aria-invalid'); }
-}
-for (const row of channels) {
-  const range = row.querySelector('input[type=range]'), number = row.querySelector('input[type=number]');
-  range.addEventListener('input', () => { number.value = range.value; updateColor(); });
-  number.addEventListener('input', () => { if (number.value !== '') { range.value = Math.max(0, Math.min(255, Math.round(+number.value))); updateColor(); } });
-  number.addEventListener('change', () => number.value = range.value);
-}
-hex.addEventListener('input', () => {
-  let value = hex.value.trim().replace(/^#/, '');
-  if (!/^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) { hex.setAttribute('aria-invalid', 'true'); return; }
-  hex.removeAttribute('aria-invalid');
-  if (value.length === 3) value = [...value].map(x => x+x).join('');
-  channels.forEach((row,i) => {
-    const n = parseInt(value.slice(i*2,i*2+2),16);
-    row.querySelector('input[type=range]').value = row.querySelector('input[type=number]').value = n;
-  });
-  updateColor(false);
-});
-hex.addEventListener('blur', () => { hex.value = color.toUpperCase(); hex.removeAttribute('aria-invalid'); });
-hex.addEventListener('keydown', e => { if (e.key === 'Enter') hex.blur(); });
-function updateWidth(syncNumber = true) {
-  brushWidth = +widthRange.value;
-  if (syncNumber !== false) widthNumber.value = widthRange.value;
-  document.querySelector('#width-preview span').style.height = Math.min(19, Math.max(1, brushWidth))+'px';
-}
-widthRange.addEventListener('input', updateWidth);
-widthNumber.addEventListener('input', () => {
-  if (widthNumber.value !== '' && widthNumber.validity.valid) {
-    widthRange.value = widthNumber.value;
-    updateWidth(false);
-  }
-});
-widthNumber.addEventListener('change', () => {
-  if (widthNumber.value !== '') widthRange.value = Math.max(0.5, Math.min(64, +widthNumber.value));
-  updateWidth();
-});
-follow.addEventListener('change', () => { followScreen = follow.checked; widthUnit.textContent = followScreen ? 'px' : '世界单位'; });
-function openPanel(which) {
-  panel.hidden = which !== panel;
-  widthPanel.hidden = which !== widthPanel;
-  toggle.setAttribute('aria-expanded', String(!panel.hidden));
-  widthToggle.setAttribute('aria-expanded', String(!widthPanel.hidden));
-}
-toggle.addEventListener('click', () => openPanel(panel.hidden ? panel : null));
-widthToggle.addEventListener('click', () => openPanel(widthPanel.hidden ? widthPanel : null));
-controls.addEventListener('contextmenu', e => e.preventDefault());
+const BRUSH_WIDTH_PX = 3;
 
-const MIN_ZOOM=1e-12, MAX_ZOOM=1e6;
+const MIN_ZOOM=1e-12, MAX_ZOOM=1e12;
 const MIN_LOG=Math.log(MIN_ZOOM);
 // Four coordinate-rounding units must fit in 1/16 CSS pixel.
 // Use a continuous upper bound on binary64 ULP, rather than binade steps.
@@ -205,6 +117,10 @@ function splitPeriodicBounds(x,y,minX,minY,maxX,maxY,pad=0) {
 function objectBounds(s) {
   return splitPeriodicBounds(s.x,s.y,s.minX,s.minY,s.maxX,s.maxY,(s.width||0)*(s.pen?1.8:1)/2);
 }
+function indexFragments(s) {
+  // A pending formula keeps its history entry but has no pixels to query.
+  return s.kind==='math'&&!s.layout?.glyphs.length?[]:objectBounds(s);
+}
 function union(a,b) {
   return {x0:Math.min(a.x0,b.x0),y0:Math.min(a.y0,b.y0),x1:Math.max(a.x1,b.x1),y1:Math.max(a.y1,b.y1)};
 }
@@ -241,7 +157,7 @@ class SpatialIndex {
   refit(n) {
     while(n) { this.fix(n); n=this.balance(n).parent; }
   }
-  add(s,fragments=objectBounds(s)) {
+  add(s,fragments=indexFragments(s)) {
     const kind=s.kind||'stroke';
     const leaves=fragments.map(fragment=>({...fragment,s,h:0,parent:null}));
     for(const leaf of leaves)this.insertLeaf(leaf);
@@ -277,7 +193,7 @@ class SpatialIndex {
   }
   update(s) {
     if(s.index!==this)return;
-    const fragments=objectBounds(s);
+    const fragments=indexFragments(s);
     this.remove(s);this.add(s,fragments);
   }
   query(box) {
@@ -312,9 +228,11 @@ let spatial=new SpatialIndex();
 function addObject(s) { spatial.add(s); s.order=nextOrder++; strokes.push(s); sceneRevision++; }
 const undoStack = [], redoStack = [];
 const HOLD_MS = 400, DRAG_PX = 4, DOUBLE_MS = 350, DOUBLE_PX = 8;
-const TEXT_SIZE = 24, TEXT_FONT = '24px system-ui, sans-serif';
+const TEXT_SIZE = 26, MATH_EM = 24;
 const editor = document.querySelector('#text-editor');
+editor.style.setProperty('--text-size',TEXT_SIZE+'px');
 let drawing = null, left = null, right = null, pendingClick = null, editing = null;
+let outlineFont=null;
 function record(action) { undoStack.push(action); redoStack.length=0; }
 function undo() {
   const action=undoStack.pop(); if(!action) return;
@@ -433,7 +351,7 @@ function render(now) {
     const next=Math.abs(diff)<0.0001?targetLog:current+diff*(1-Math.exp(-dt/45));
     if(next!==logZoom&&!applyAnchoredZoom(anchor,next))stopZoom();
     if(anchor&&targetLog!==logZoom)invalidate();
-    else {anchor=null;resetRefinementFailures();}
+    else anchor=null;
   } else if(!right?.drag)constrainCenterZoom();
   const z=zoom(),requested=deviceView(z),key=[cx,cy,z,dpr,W,H,requested.w,requested.h].join(',');
   // Do not restart a geometry job merely because the camera is moving.
@@ -461,21 +379,14 @@ function render(now) {
     // pixels while the geometry job yields across animation frames.
     ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#000';ctx.fillRect(0,0,v.w,v.h);
     ctx.lineCap=ctx.lineJoin='round';
-    const refinements=[];
     for(const {s,periodX,periodY,key} of job.visible) {
-      if(s.kind==='math'||s.kind==='text') {
-        const px=projectionAxis(s.x,v.cx,0,v.scale,v.w/2,periodX)(0);
-        const py=projectionAxis(s.y,v.cy,0,v.scale,v.h/2,periodY)(0);
-        const scale=s.fontSize/TEXT_SIZE*v.scale;
-        if(![px,py,scale].every(Number.isFinite)||scale<=0)continue;
-        if(s.kind==='math')drawRasterObject(s,s,scale,px,py,refinements);
-        else drawTextObject(s,scale,px,py,refinements);
-      } else paintStroke(s,v,strokeCache.get(key));
+      if(s.kind==='math'||s.kind==='text')paintOutline(s,v,periodX,periodY);
+      else paintStroke(s,v,strokeCache.get(key));
     }
+    if(job.key===key&&editing&&outlineFont&&editor.value)paintEditorText(v);
     renderJob=null;
-    if(job.key===key)scheduleRefinement(refinements);
-    else {scheduleRefinement([]);invalidate();}
-  } else {scheduleRefinement([]);invalidate();}
+    if(job.key!==key)invalidate();
+  } else invalidate();
   lastRenderMs=performance.now()-renderStart;
   if(!debugPanel.hidden) {
     if(debugFrame) cancelAnimationFrame(debugFrame);
@@ -500,20 +411,68 @@ function positionEditor() {
   const z=zoom();
   const x=projectionAxis(editing.x,cx,0,z,W/2,nearestPeriod(editing.x,cx))(0);
   const y=projectionAxis(editing.y,cy,0,z,H/2,nearestPeriod(editing.y,cy))(0);
-  ctx.font=TEXT_FONT;
-  const w=Math.min(Math.max(160,ctx.measureText(editor.value).width+32),Math.max(1,W-12));
+  const width=outlineFont?editedLayout().width*TEXT_SIZE/outlineFont.upem:0;
+  const w=Math.min(Math.max(160,width+32),Math.max(1,W-12));
   editor.style.width=w+'px';
   editor.style.left=Math.max(6,Math.min(x-7,W-w-6))+'px';
-  editor.style.top=Math.max(6,Math.min(y-5,H-44))+'px';
+  editor.style.top=Math.max(6,Math.min(y-5,H-editor.offsetHeight-3))+'px';
+}
+function editedLayout() {
+  if(editing.source!==editor.value) {
+    editing.source=editor.value;
+    editing.layout=outlineFont.shape(editor.value);
+  }
+  return editing.layout;
+}
+function editorTextLayout() {
+  const rect=editor.getBoundingClientRect(),style=getComputedStyle(editor);
+  const left=rect.left+parseFloat(style.paddingLeft),right=rect.right-parseFloat(style.paddingRight);
+  const top=rect.top+parseFloat(style.paddingTop),height=parseFloat(style.lineHeight);
+  const y=top+(height+(outlineFont.ascender+outlineFont.descender)*TEXT_SIZE/outlineFont.upem)/2;
+  const p=world(left-editor.scrollLeft,y);
+  const s={...p,kind:'text',fontSize:TEXT_SIZE/zoom()};
+  setTextBounds(s,editedLayout());
+  return {rect,left,right,top,height,s};
+}
+function paintEditorText(v) {
+  const {s,left,right,top,height}=editorTextLayout();
+  if(right<=left)return;
+  const unit=TEXT_SIZE/outlineFont.upem;
+  ctx.save();
+  if(editor.scrollLeft||s.layout.width*unit>right-left) {
+    ctx.beginPath();
+    ctx.rect(left*v.w/W,top*v.h/H,(right-left)*v.w/W,height*v.h/H);
+    ctx.clip();
+  }
+  paintOutline(s,v,nearestPeriod(s.x,v.cx),nearestPeriod(s.y,v.cy));
+  ctx.restore();
 }
 function startText(e) {
   stopZoom();
   const p=world(e.clientX,e.clientY);
-  editing={x:p.x,y:p.y,fontSize:TEXT_SIZE/zoom(),color};
-  editor.value='';editor.style.color=color;editor.hidden=false;
-  positionEditor();editor.focus({preventScroll:true});
+  const session=editing={x:p.x,y:p.y};
+  editor.value='';editor.hidden=false;
+  positionEditor();
+  if(outlineFont) { editor.focus({preventScroll:true});return; }
+  loadEditorFont(session);
 }
-// Load MathJax only when the first formula is submitted.
+function prepareOutlineFont() {
+  return BoardText.load().then(font=>outlineFont=font);
+}
+function loadEditorFont(session) {
+  editor.readOnly=true;editor.placeholder='\u6b63\u5728\u52a0\u8f7d\u5b57\u4f53\u2026';
+  editor.focus({preventScroll:true});
+  prepareOutlineFont().then(()=>{
+    if(editing!==session)return;
+    editor.readOnly=false;editor.placeholder='';
+    positionEditor();editor.focus({preventScroll:true});invalidate();
+  }).catch(error=>{
+    console.warn('InfiniteBoard text resources:',error);
+    if(editing!==session)return;
+    session.loadFailed=true;
+    editor.placeholder='\u5b57\u4f53\u52a0\u8f7d\u5931\u8d25\uff0c\u6309 Enter \u91cd\u8bd5';
+  });
+}
 const MATHJAX_CDN='https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-svg.js';
 let mathJaxReady=null, mathQueue=Promise.resolve();
 function withTimeout(promise,ms,message) {
@@ -529,6 +488,7 @@ function loadMathJax() {
   window.MathJax={
     startup:{typeset:false},
     tex:{packages:{'[-]':['noundefined','noerrors']},formatError:(_jax,error)=>{throw error;}},
+    output:{linebreaks:{inline:false}},
     svg:{fontCache:'none'},
     options:{enableMenu:false}
   };
@@ -540,6 +500,11 @@ function loadMathJax() {
         const mj=window.MathJax;
         await mj.startup.promise;
         if(typeof mj.tex2svgPromise!=='function') throw new Error('MathJax 初始化失败');
+        // Startup's menu can reapply accessibility settings from its cookie.
+        // The board consumes standalone vectors, not MathJax's interactive DOM.
+        if(mj.startup.document)Object.assign(mj.startup.document.options,{
+          enableEnrichment:false,enableSpeech:false,enableBraille:false,enableExplorer:false
+        });
         resolve(mj);
       } catch(e){reject(e);}
     };
@@ -553,216 +518,81 @@ function loadMathJax() {
 function extractFormula(text) {
   const value=text.trim();
   if(value.length<3 || value[0]!=='$' || value.at(-1)!=='$') return null;
-  const delimiters=[];
+  const body=value.slice(1,-1);
   let escaped=false;
-  for(let i=0;i<value.length;i++) {
+  for(const ch of body) {
     if(escaped){escaped=false;continue;}
-    if(value[i]==='\\'){escaped=true;continue;}
-    if(value[i]==='$') delimiters.push(i);
+    if(ch==='\\'){escaped=true;continue;}
+    if(ch==='$')return null;
   }
-  return delimiters.length===2 && delimiters[0]===0 && delimiters[1]===value.length-1 ? value.slice(1,-1) : null;
+  return body;
 }
-function setTextBounds(s,text) {
-  ctx.font=TEXT_FONT;ctx.textAlign='left';ctx.textBaseline='top';
-  const m=ctx.measureText(text),unit=s.fontSize/TEXT_SIZE;
-  s.text=text;
-  s.textRaster=null;
-  const oldTile=tileCache.get(s);
-  if(oldTile){tilePixels-=oldTile.pixels;tileCache.delete(s);}
-  s.minX=Math.min(0,-(m.actualBoundingBoxLeft||0))*unit;
-  s.maxX=Math.max(m.width,m.actualBoundingBoxRight||0)*unit;
-  s.minY=Math.min(0,-(m.actualBoundingBoxAscent||0))*unit;
-  s.maxY=Math.max(TEXT_SIZE*1.4,m.actualBoundingBoxDescent||0)*unit;
+function setTextBounds(s,layout) {
+  setOutline(s,layout,s.fontSize/outlineFont.upem);
 }
-function svgImage(svg) {
-  return new Promise((resolve,reject)=>{
-    const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml;charset=utf-8'}));
-    const image=new Image();
-    const release=()=>{clearTimeout(timer);URL.revokeObjectURL(url);image.onload=image.onerror=null;};
-    const timer=setTimeout(()=>{release();reject(new Error('SVG 加载超时'));},10000);
-    image.onload=()=>{release();resolve(image);};
-    image.onerror=()=>{release();reject(new Error('SVG 图像加载失败'));};
-    image.src=url;
-  });
+function setOutline(s,layout,unit) {
+  s.layout=layout;s.outlineUnit=unit;
+  s.minX=layout.x0*unit;s.maxX=layout.x1*unit;
+  s.minY=layout.y0*unit;s.maxY=layout.y1*unit;
 }
-// Keep an independent SVG master and refine only the visible portion at the
-// actual device-pixel scale. The old image stays visible during asynchronous work.
-const MAX_RASTER_SIDE=4096, MAX_RASTER_PIXELS=8*1024*1024, TILE_BUDGET=24*1024*1024;
-const tileCache=new Map();
-let tilePixels=0, refineTimer=0, refineBusy=false, refineRequests=[];
-function rasterSize(w,h,scale) {
-  const q=Math.min(scale,MAX_RASTER_SIDE/Math.max(w,h),Math.sqrt(MAX_RASTER_PIXELS/(w*h)));
-  return {w:Math.max(1,Math.floor(w*q)),h:Math.max(1,Math.floor(h*q))};
-}
-function makeRaster(s,rect,scale) {
-  const svg=s.svgMaster.cloneNode(true),v=s.svgView;
-  const mx=v[2]/s.mathWidth,my=v[3]/s.mathHeight;
-  svg.setAttribute('viewBox',[v[0]+rect.x*mx,v[1]+rect.y*my,rect.w*mx,rect.h*my].join(' '));
-  const dim=rasterSize(rect.w,rect.h,scale);
-  svg.setAttribute('width',String(dim.w)); svg.setAttribute('height',String(dim.h));
-  svg.setAttribute('preserveAspectRatio','none');
-  return svgImage(svg).then(image=>({...rect,image,pixels:dim.w*dim.h,density:Math.min(dim.w/rect.w,dim.h/rect.h),scale}));
-}
-function containsRect(a,b) {
-  const ex=Number.EPSILON*8*Math.max(Math.abs(a.x),Math.abs(b.x),a.w,b.w);
-  const ey=Number.EPSILON*8*Math.max(Math.abs(a.y),Math.abs(b.y),a.h,b.h);
-  return a.x<=b.x+ex&&a.y<=b.y+ey&&a.x+a.w>=b.x+b.w-ex&&a.y+a.h>=b.y+b.h-ey;
-}
-function visibleFormulaRect(s,scale,px,py,margin=0) {
-  const x=Math.max(0,(-px-margin)/scale), y=Math.max(0,(-py-margin)/scale);
-  const r=Math.min(s.mathWidth,(canvas.width-px+margin)/scale),b=Math.min(s.mathHeight,(canvas.height-py+margin)/scale);
-  return {x,y,w:Math.max(0,r-x),h:Math.max(0,b-y)};
-}
-// Crop both source and destination before passing numbers into drawImage.
-// raster coordinates are normalised formula or text units, never world units.
-function drawCroppedRaster(r,scale,px,py) {
-  const img=r.image,iw=img.naturalWidth||img.width,ih=img.naturalHeight||img.height;
-  const x=px+r.x*scale,y=py+r.y*scale,w=r.w*scale,h=r.h*scale;
-  if(![x,y,w,h,iw,ih].every(Number.isFinite)||w<=0||h<=0||iw<=0||ih<=0)return;
-  const a=Math.max(0,x),b=Math.max(0,y),X=Math.min(canvas.width,x+w),Y=Math.min(canvas.height,y+h);
-  if(X<=a||Y<=b)return;
-  const sx=Math.max(0,Math.min(iw,(a-x)/w*iw)),sy=Math.max(0,Math.min(ih,(b-y)/h*ih));
-  const sw=Math.min(iw-sx,(X-a)/w*iw),sh=Math.min(ih-sy,(Y-b)/h*ih);
-  if(sw<=0||sh<=0||!safeValues(sx,sy,sw,sh,a,b,X-a,Y-b))return;
-  ctx.drawImage(img,sx,sy,sw,sh,a,b,X-a,Y-b);
-}
-function drawRasterObject(owner,s,scale,px,py,requests) {
-  const rect=visibleFormulaRect(s,scale,px,py);
-  if(!rect.w||!rect.h||!s.image)return;
-  const tile=tileCache.get(owner);
-  const usable=tile&&tile.source===s&&containsRect(tile,rect);
-  const baseDensity=Math.min((s.image.naturalWidth||s.image.width)/s.mathWidth,(s.image.naturalHeight||s.image.height)/s.mathHeight);
-  if(usable&&tile.density>baseDensity) {
-    drawCroppedRaster(tile,scale,px,py);
-    tileCache.delete(owner);tileCache.set(owner,tile);
-  } else drawCroppedRaster({image:s.image,x:0,y:0,w:s.mathWidth,h:s.mathHeight},scale,px,py);
-  if(baseDensity>=scale*.9)return;
-  if(usable&&(tile.density>=scale*.9||tile.scale>=scale*1.15))return;
-  if(owner.refineFailed)return;
-  const area=visibleFormulaRect(s,scale,px,py,Math.min(canvas.width,canvas.height)*.2);
-  if(area.w>0&&area.h>0)requests.push({s:owner,source:s,area,scale:scale*1.5});
-}
-function makeTextSource(s) {
-  const unit=s.fontSize/TEXT_SIZE;
-  const x=s.minX/unit,y=s.minY/unit,w=Math.max(1,(s.maxX-s.minX)/unit),h=Math.max(1,(s.maxY-s.minY)/unit);
-  const dim=rasterSize(w,h,4),image=document.createElement('canvas');
-  image.width=dim.w;image.height=dim.h;
-  const c=image.getContext('2d'),sx=dim.w/w,sy=dim.h/h;
-  if(!safeValues(sx,sy,x*sx,y*sy))throw Error('Unsafe text raster transform');
-  c.setTransform(sx,0,0,sy,-x*sx,-y*sy);
-  c.font=TEXT_FONT;c.textAlign='left';c.textBaseline='top';c.fillStyle=s.color;c.fillText(s.text,0,0);
-  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-  svg.setAttribute('xmlns','http://www.w3.org/2000/svg');
-  const text=document.createElementNS('http://www.w3.org/2000/svg','text');
-  text.setAttribute('x','0');text.setAttribute('y','0');text.setAttribute('dominant-baseline','text-before-edge');
-  text.setAttribute('font-family','system-ui, sans-serif');text.setAttribute('font-size',String(TEXT_SIZE));
-  text.setAttribute('fill',s.color);text.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');
-  text.textContent=s.text;svg.appendChild(text);
-  return {x,y,mathWidth:w,mathHeight:h,svgView:[x,y,w,h],svgMaster:svg,image};
-}
-function drawTextObject(s,scale,px,py,requests) {
-  const unit=s.fontSize/TEXT_SIZE,fs=TEXT_SIZE*scale;
-  const x0=px+s.minX/unit*scale,x1=px+s.maxX/unit*scale,y0=py+s.minY/unit*scale,y1=py+s.maxY/unit*scale;
-  if(x1<0||y1<0||x0>canvas.width||y0>canvas.height)return;
-  if(fs>=.25&&safeValues(fs,px,py,x0,x1,y0,y1)) {
-    ctx.font=fs+'px system-ui, sans-serif';ctx.textAlign='left';ctx.textBaseline='top';ctx.fillStyle=s.color;
-    ctx.fillText(s.text,px,py);return;
-  }
-  if(!s.textRaster)s.textRaster=makeTextSource(s);
-  const r=s.textRaster;
-  drawRasterObject(s,r,scale,px+r.x*scale,py+r.y*scale,requests);
-}
-function scheduleRefinement(requests) {
-  refineRequests=requests;
-  if(!requests.length||refineBusy||anchor||left||right) {
-    clearTimeout(refineTimer);refineTimer=0;return;
-  }
-  if(!refineTimer) refineTimer=setTimeout(refineFormula,100);
-}
-async function refineFormula() {
-  refineTimer=0;
-  if(refineBusy||anchor||left||right) return;
-  // Refine one object at a time. A cache eviction suppresses further refinement
-  // of that object until the next camera gesture, preventing rebuild loops.
-  const request=refineRequests[0];
-  if(!request) return;
-  refineBusy=true;
-  const {s,source,area,scale}=request;
-  try {
-    const tile=await makeRaster(source,area,scale);
-    if(s.index!==spatial||(s.kind==='text'?s.textRaster!==source:s!==source))return;
-    tile.source=source;
-    const previous=tileCache.get(s);
-    if(previous) {tilePixels-=previous.pixels;tileCache.delete(s);}
-    tileCache.set(s,tile);tilePixels+=tile.pixels;
-    while(tilePixels>TILE_BUDGET) {
-      const [key,old]=tileCache.entries().next().value;
-      tileCache.delete(key);tilePixels-=old.pixels;
-      // Defer re-refining evictions until the next camera move.
-      key.refineFailed=true;
-    }
-  } catch(e) {if(s.kind==='text'?s.textRaster===source:s===source)s.refineFailed=true;}
-  finally {refineBusy=false;invalidate();}
-}
-function resetRefinementFailures() {
-  // Failures/evictions may be retried after a view change, not on each frame.
-  for(const {s} of visibleImages(deviceView(zoom())))s.refineFailed=false;
+function paintOutline(s,v,periodX,periodY) {
+  ctx.save();
+  ctx.globalCompositeOperation=s.mathError?'source-over':'difference';
+  BoardOutline.draw(ctx,s,v,periodX*WORLD_PERIOD,periodY*WORLD_PERIOD,s.mathError?'#ff4545':'#fff');
+  ctx.restore();
 }
 async function renderFormula(s,latex) {
   try {
-    const mj=await loadMathJax();
     if(!latex.trim()) throw new Error('公式为空');
-    const node=await withTimeout(mj.tex2svgPromise(latex,{display:false,em:TEXT_SIZE,ex:TEXT_SIZE/2}),12000,'公式渲染超时');
+    const mj=await loadMathJax();
+    const node=await withTimeout(mj.tex2svgPromise(latex,{display:false,em:MATH_EM,ex:MATH_EM/2}),12000,'公式渲染超时');
     const error=node.querySelector('[data-mml-node="merror"], merror');
     if(error) throw new Error(error.getAttribute('data-mjx-error')||'LaTeX 语法错误');
-    const svg=node.querySelector('svg');
+    const svgs=[...node.querySelectorAll('svg')].filter(el=>!el.parentElement.closest('svg'));
+    const svg=svgs[0];
     if(!svg) throw new Error('未生成 SVG');
-    const view=(svg.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);
-    if(view.length!==4 || view.some(n=>!Number.isFinite(n)) || view[2]<=0 || view[3]<=0) throw new Error('公式尺寸无效');
-    const width=view[2]*TEXT_SIZE/1000,height=view[3]*TEXT_SIZE/1000;
-    svg.setAttribute('xmlns','http://www.w3.org/2000/svg');
-    svg.setAttribute('color',s.color);svg.style.color=s.color;
-    const standaloneStyle=document.createElementNS('http://www.w3.org/2000/svg','style');
-    standaloneStyle.textContent='[data-frame],[data-line]{stroke-width:70px;fill:none}.mjx-dashed{stroke-dasharray:140}.mjx-dotted{stroke-linecap:round;stroke-dasharray:0,140}path[data-c]{stroke-width:3px}';
-    svg.prepend(standaloneStyle);
-    const targetPx=s.targetWidth/(s.fontSize/TEXT_SIZE);
-    const unit=s.targetWidth/width;
-    const bounds={minX:0,minY:0,maxX:s.targetWidth,maxY:height*unit};
-    objectBounds({x:s.x,y:s.y,...bounds});
-    const master=svg.cloneNode(true);
-    const base={svgMaster:master,svgView:view,mathWidth:width,mathHeight:height};
-    const raster=await makeRaster(base,{x:0,y:0,w:width,h:height},Math.max(4,4*targetPx/width));
-    const oldTile=tileCache.get(s);
-    if(oldTile){tilePixels-=oldTile.pixels;tileCache.delete(s);}
-    s.textRaster=null;s.refineFailed=false;
-    Object.assign(s,base,bounds,{kind:'math',image:raster.image,fontSize:TEXT_SIZE*unit});
+    if(svgs.length!==1)throw Error('公式必须排成一个 SVG');
+    const {layout,width}=BoardMath.compile(svg,outlineFont),result={x:s.x,y:s.y};
+    setOutline(result,layout,s.targetWidth/width);
+    objectBounds(result);
+    Object.assign(s,result);
   } catch(e) {
     const message=String(e?.message||e||'未知错误').replace(/\s+/g,' ').slice(0,180);
-    s.kind='text';s.color='#ff4545';s.mathError=message;
-    setTextBounds(s,s.source+'  ['+message+']');
+    s.kind='text';s.mathError=message;
+    setTextBounds(s,outlineFont.shape(`$${latex}$  [${message}]`));
   }
   s.index?.update(s); sceneRevision++; invalidate();
 }
 function finishText(commit) {
   if(!editing) return;
+  if(commit&&!outlineFont)return;
   const text=editor.value;
   if(commit && text.trim()) {
     const latex=extractFormula(text);
-    const s={...editing,kind:'text',source:text};
-    if(latex!==null) s.targetWidth=editor.getBoundingClientRect().width/zoom();
-    setTextBounds(s,text);
-    addObject(s);record({type:'text',stroke:s});invalidate();
+    const {s:draft,rect,left,top}=editorTextLayout();
+    const s=latex===null?draft:{
+      x:draft.x,y:world(left,top).y,kind:'math',fontSize:draft.fontSize,
+      targetWidth:rect.width/zoom()
+    };
+    addObject(s);record({type:'text',stroke:s});
     if(latex!==null) {
       // Preserve insertion order even if the CDN or typesetting completes later.
       mathQueue=mathQueue.then(()=>renderFormula(s,latex));
     }
   }
-  editing=null;editor.hidden=true;editor.value='';editor.blur();
+  editing=null;editor.hidden=true;editor.readOnly=false;editor.placeholder='';
+  editor.value='';editor.blur();invalidate();
 }
-editor.addEventListener('input',()=>{if(editing)positionEditor();});
+editor.addEventListener('input',()=>{if(editing){positionEditor();invalidate();}});
+editor.addEventListener('scroll',invalidate,{passive:true});
+editor.addEventListener('compositionend',()=>{if(editing){positionEditor();invalidate();}});
 editor.addEventListener('keydown',e=>{
   if(e.isComposing || e.keyCode===229) return;
-  if(e.key==='Enter'){e.preventDefault();finishText(true);}
+  if(e.key==='Enter'){
+    e.preventDefault();
+    if(editing?.loadFailed&&!outlineFont) { editing.loadFailed=false;loadEditorFont(editing); }
+    else finishText(true);
+  }
   else if(e.key==='Escape'){e.preventDefault();finishText(false);}
 });
 editor.addEventListener('contextmenu',e=>e.stopPropagation());
@@ -1082,7 +912,7 @@ function prepareStroke(image,v,deadline) {
 }
 function paintStroke(s,v,out) {
   if(!out?.done)throw Error('Cannot paint incomplete stroke');
-  ctx.fillStyle=ctx.strokeStyle=s.color;
+  ctx.fillStyle=ctx.strokeStyle='#fff';
   if(out.covered){ctx.fillRect(0,0,v.w,v.h);return;}
   if(out.stroke&&safeValues(out.width)&&out.width>0)ctx.lineWidth=out.width;
   for(const p of out.paths)out.stroke?ctx.stroke(p):ctx.fill(p);
@@ -1090,7 +920,7 @@ function paintStroke(s,v,out) {
 function newStroke(e) {
   const p=world(e.clientX,e.clientY),z=zoom();
   if(!Number.isFinite(p.x)||!Number.isFinite(p.y))return;
-  const s={x:p.x,y:p.y,width:followScreen?brushWidth/z:brushWidth,color,blocks:[],blockTree:null,revision:0,
+  const s={x:p.x,y:p.y,width:BRUSH_WIDTH_PX/z,blocks:[],blockTree:null,revision:0,
     captureX:e.clientX,captureY:e.clientY,captureZoom:z,count:1,lastX:0,lastY:0,midX:0,midY:0,
     minX:0,minY:0,maxX:0,maxY:0,id:e.pointerId,pen:e.pointerType==='pen'};
   s.pressure=pressureOf(e);s.lastR=s.midR=s.pen?radiusAt(s,s.pressure):s.width/2;
@@ -1140,7 +970,6 @@ canvas.addEventListener('pointerdown', e=>{
   if(e.button!==0 && e.button!==2) return;
   e.preventDefault();
   if(editing){editor.focus({preventScroll:true});return;}
-  if (!panel.hidden || !widthPanel.hidden) openPanel(null);
   if (e.button===0 && !right && !left) {
     stopZoom(); canvas.setPointerCapture(e.pointerId);
     left={pointerId:e.pointerId,clientX:e.clientX,clientY:e.clientY,pressure:e.pressure,pointerType:e.pointerType,t:performance.now()};
@@ -1169,7 +998,7 @@ canvas.addEventListener('pointerup', e=>{
   if (right?.id===e.pointerId && e.button===2) {
     moveRight(e);
     if (!right.drag) { if(performance.now()-right.t>=HOLD_MS) clearBoard(); else undo(); }
-    right=null; canvas.classList.remove('panning'); resetRefinementFailures(); invalidate();
+    right=null; canvas.classList.remove('panning'); invalidate();
   }
 });
 function cancel(e) { if(left?.pointerId===e.pointerId) {finishStroke();left=null;} if(right?.id===e.pointerId){right=null;canvas.classList.remove('panning');} }
@@ -1191,6 +1020,8 @@ window.addEventListener('resize',resize); resize();
 let debugWasVisible=false;
 try { debugWasVisible=localStorage.getItem(DEBUG_VISIBILITY_KEY)==='1'; } catch {}
 setDebugVisible(debugWasVisible);
+prepareOutlineFont().catch(error=>console.warn('InfiniteBoard text preload:',error));
+loadMathJax().catch(error=>console.warn('InfiniteBoard MathJax preload:',error));
 </script>
 </body>
 </html>
