@@ -14,5 +14,5 @@
 
 ## Wrap
 
-- Github Pages: [Wrap](https://axorbisinfinitive.github.io/V1/InfiniteBoard.html)
-- Localhost: [Wrap](http://localhost:8000/InfiniteBoard.html)
+- Github Pages: [Wrap](https://axorbisinfinitive.github.io/V1/Wrap.html)
+- Localhost: [Wrap](http://localhost:8000/Wrap.html)
