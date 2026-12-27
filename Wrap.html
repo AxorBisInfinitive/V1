@@ -1,0 +1,1233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Wrap</title>
+<script>(() => { const h = new Date().getHours(); document.documentElement.setAttribute("data-theme", h >= 20 || h < 6 ? "night" : "day"); })();</script>
+<style>
+    :root {
+        color-scheme: light;
+        font: 14px Arial, system-ui, sans-serif;
+        color: var(--text);
+        background: var(--page);
+        --page: #ffffff;
+        --text: #242424;
+        --label: #606060;
+        --muted: #757575;
+        --surface: #ffffff;
+        --control-text: #242424;
+        --border: #d8d8d8;
+        --hover: #f2f2f2;
+        --hover-border: #b3b3b3;
+        --active: #e5e5e5;
+        --focus: #666666;
+        --input-focus: #aaaaaa;
+        --invalid: #cc5555;
+        --filled: #484848;
+        --empty: #f0f1f2;
+        --on-filled: #ffffff;
+        --on-empty: #333333;
+        --next: #dcf0dd;
+        --next-border: #b5d8b8;
+        --next-text: #355a39;
+        --next-hover: #cbe7cd;
+        --next-hover-border: #9cc7a0;
+        --gain: #4d8054;
+    }
+    :root[data-theme="night"] {
+        color-scheme: dark;
+        --page: #181818;
+        --text: #e8e8e8;
+        --label: #aaaaaa;
+        --muted: #aaaaaa;
+        --surface: #202020;
+        --control-text: #e8e8e8;
+        --border: #454545;
+        --hover: #292929;
+        --hover-border: #626262;
+        --active: #353535;
+        --focus: #aaaaaa;
+        --input-focus: #777777;
+        --invalid: #d67878;
+        --filled: #aaaaaa;
+        --empty: #303030;
+        --on-filled: #1a1a1a;
+        --on-empty: #ededed;
+        --next: #283e2c;
+        --next-border: #405e44;
+        --next-text: #b4d9b7;
+        --next-hover: #304a35;
+        --next-hover-border: #527456;
+        --gain: #8bbf91;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+        min-height: 100vh;
+        min-height: 100dvh;
+        margin: 0;
+        padding: 28px 12px;
+        display: flex;
+        background: var(--page);
+    }
+    main {
+        width: 420px;
+        max-width: 100%;
+        margin: auto;
+    }
+
+    .settings {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin-bottom: 20px;
+    }
+    .type {
+        display: flex;
+        gap: 4px;
+        margin-right: 8px;
+    }
+    label, .progress {
+        font-size: 13px;
+        color: var(--label);
+        white-space: nowrap;
+    }
+    .progress {
+        margin-left: auto;
+        font-variant-numeric: tabular-nums;
+    }
+    button, input {
+        height: 32px;
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        background: var(--surface);
+        color: var(--control-text);
+        font: inherit;
+    }
+    button {
+        padding: 0 10px;
+        cursor: pointer;
+        touch-action: manipulation;
+        user-select: none;
+    }
+    button:not(:disabled):hover { background: var(--hover); border-color: var(--hover-border); }
+    button:not(:disabled):active { background: var(--active); }
+    button:disabled { opacity: .45; cursor: default; }
+    button:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+    }
+    input {
+        width: 48px;
+        padding: 0 5px;
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+    }
+    input:focus { outline: none; border-color: var(--input-focus); }
+    input[aria-invalid="true"] { border-color: var(--invalid); }
+    #sign { width: 48px; padding: 0; }
+    #advance {
+        min-width: 72px;
+        transition: background-color 160ms, border-color 160ms;
+    }
+    :root.theme-transition #advance { transition: none; }
+    #advance.next {
+        background: var(--next);
+        border-color: var(--next-border);
+        color: var(--next-text);
+    }
+    #advance.next:not(:disabled):hover { background: var(--next-hover); border-color: var(--next-hover-border); }
+
+    .rows { display: flex; flex-direction: column; gap: 7px; }
+    .row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 36px 38px 38px;
+        align-items: center;
+        gap: 6px;
+        height: 32px;
+    }
+    .bar {
+        --position: 0%;
+        position: relative;
+        height: 32px;
+        border-radius: 4px;
+        overflow: hidden;
+        background: var(--empty);
+    }
+    .fill {
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: var(--position);
+        background: var(--filled);
+    }
+    .value {
+        --value-padding: 8px;
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        padding: 0 var(--value-padding);
+        color: var(--on-empty);
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        pointer-events: none;
+    }
+    .value-sign {
+        position: absolute;
+        right: calc(var(--value-padding) + var(--sign-offset, 0px));
+        top: 50%;
+        transform: translateY(-50%);
+        width: 8px;
+        height: 18px;
+        display: grid;
+        place-items: center;
+        opacity: 0;
+    }
+    .digit {
+        position: relative;
+        flex: 0 0 8px;
+        height: 18px;
+        overflow: hidden;
+    }
+    .digit.rolling {
+        -webkit-mask-image: linear-gradient(to bottom, transparent, #000 24%, #000 76%, transparent);
+        mask-image: linear-gradient(to bottom, transparent, #000 24%, #000 76%, transparent);
+    }
+    .reel-glyph {
+        position: absolute;
+        inset: 0 0 auto;
+        height: 18px;
+        display: grid;
+        place-items: center;
+    }
+    .value-left {
+        color: var(--on-filled);
+        clip-path: inset(0 calc(100% - var(--position)) 0 0);
+    }
+    .bar.inverted { background: var(--filled); }
+    .bar.inverted .fill { background: var(--empty); }
+    .bar.inverted .value { color: var(--on-filled); }
+    .bar.inverted .value-left { color: var(--on-empty); }
+
+    .counter {
+        width: 30px;
+        height: 30px;
+        border: 1px solid var(--border);
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        justify-self: center;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+    }
+    .counter span {
+        min-width: 0;
+        max-width: 26px;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+    }
+    .counter.compact { font-size: 10px; }
+    .row button { padding: 0; font-size: 17px; }
+
+    .footer {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        min-height: 24px;
+        margin-top: 14px;
+        color: var(--muted);
+        font-size: 12px;
+    }
+    #score {
+        color: var(--text);
+        font-size: 19px;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+    }
+    #gain { font-size: 13px; color: var(--gain); opacity: 0; }
+    #gain.show { animation: gain 1000ms ease-out; }
+    @keyframes gain {
+        0% { opacity: 0; transform: translateY(5px); }
+        15%, 65% { opacity: 1; transform: translateY(0); }
+        100% { opacity: 0; transform: translateY(-6px); }
+    }
+    #status { min-width: 0; margin-left: auto; text-align: right; }
+    .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    @media (max-width: 370px) {
+        body { padding-inline: 8px; }
+        .settings { gap: 5px; }
+        .type { margin-right: 0; }
+        #sign { width: 40px; }
+        .settings input { width: 39px; }
+        #advance { min-width: 62px; padding: 0 6px; }
+    }
+    @media (max-width: 310px) {
+        .settings { flex-wrap: wrap; }
+        .row { grid-template-columns: minmax(0, 1fr) 30px 32px 32px; gap: 4px; }
+        .value { --value-padding: 4px; font-size: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        #advance { transition: none; }
+        #gain.show { animation: none; opacity: 1; }
+    }
+</style>
+</head>
+<body>
+<main aria-label="Wrap">
+    <div class="settings">
+        <div class="type">
+            <button id="sign" type="button" aria-label="Switch between signed and unsigned integers" aria-pressed="false">int</button>
+            <input id="bits" type="text" inputmode="numeric" value="16" aria-label="Bit width" autocomplete="off" spellcheck="false" title="Power of two, from 1 to 1024">
+        </div>
+        <label id="rows-label" for="count">Rows</label>
+        <input id="count" type="text" inputmode="numeric" value="6" autocomplete="off" spellcheck="false" title="2 to 30">
+        <span id="progress" class="progress" aria-label="Completed rows">0/6</span>
+        <button id="advance" type="button">Refresh</button>
+    </div>
+    <div id="rows" class="rows" role="list" aria-label="Rows"></div>
+    <div class="footer">
+        <span id="score-label">Score</span>
+        <span id="score">0</span>
+        <span id="gain" aria-hidden="true"></span>
+        <span id="status" role="status"></span>
+        <span id="score-announcement" class="sr-only" role="status"></span>
+    </div>
+</main>
+<script>
+"use strict";
+
+const MIN_ROWS = 2;
+const MAX_ROWS = 30;
+const MAX_BITS = 1024;
+const HIDDEN_STEPS = 6n;
+const TOLERANCE_NUMERATOR = 100000000n;
+const TOLERANCE_DENOMINATOR = 1n << 32n;
+const ANIMATION_MS = 160;
+const REFRESH_ANIMATION_MS = 64;
+const DIGIT_HEIGHT = 18;
+const DIGIT_WIDTH = 8;
+const SCORE_ANIMATION_MS = 420;
+const VISUAL_SCALE = 1n << 32n;
+const RATIO_SCALE = 100000000n;
+
+const abs = x => x < 0n ? -x : x;
+const mod = (x, m) => {
+    const r = x % m;
+    return r < 0n ? r + m : r;
+};
+const clamp = (x, low, high) => x < low ? low : x > high ? high : x;
+
+function floorDiv(x, y) {
+    const q = x / y;
+    return x % y < 0n ? q - 1n : q;
+}
+
+function integerType(bits, signed) {
+    const modulus = 1n << BigInt(bits);
+    const min = signed ? -(modulus >> 1n) : 0n;
+    return {
+        bits, signed, modulus, min,
+        max: min + modulus - 1n
+    };
+}
+
+function wrap(value, type) {
+    return type.min + mod(value - type.min, type.modulus);
+}
+
+function unwrapped(row, type) {
+    return row.v - type.min + row.z * row.q;
+}
+
+function rowValue(row, type) {
+    return type.min + mod(unwrapped(row, type), type.modulus);
+}
+
+// Rejection sampling avoids modulo bias, including for very wide integers.
+function randomBelow(limit) {
+    if (limit <= 0n) throw new RangeError("Nonpositive random range");
+    if (limit === 1n) return 0n;
+
+    const bits = (limit - 1n).toString(2).length;
+    const bytes = new Uint8Array(Math.ceil(bits / 8));
+    const firstMask = 255 >>> (bytes.length * 8 - bits);
+    for (;;) {
+        if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+            crypto.getRandomValues(bytes);
+        } else {
+            for (let i = 0; i < bytes.length; i++) {
+                bytes[i] = Math.floor(Math.random() * 256);
+            }
+        }
+        bytes[0] &= firstMask;
+        let value = 0n;
+        for (const byte of bytes) value = (value << 8n) | BigInt(byte);
+        if (value < limit) return value;
+    }
+}
+
+function stepBounds(type) {
+    const m = type.modulus;
+    let lower = (m + 9n) / 10n;
+    let upper = 2n * m / 5n;
+    if (lower < 1n) lower = 1n;
+    if (upper < 1n) upper = 1n;
+    if (lower % 2n === 0n) lower++;
+    if (upper % 2n === 0n) upper--;
+    if (upper < lower) upper = lower = 1n;
+    return { lower, upper };
+}
+
+// Exact mean absolute deviation, with both sides cross-multiplied.
+function withinTolerance(values, type) {
+    const n = BigInt(values.length);
+    const sum = values.reduce((a, x) => a + x, 0n);
+    const deviation = values.reduce((a, x) => a + abs(n * x - sum), 0n);
+    return deviation * TOLERANCE_DENOMINATOR
+        <= TOLERANCE_NUMERATOR * n * n * type.modulus;
+}
+
+// Find the largest contiguous group after sorting by arithmetic value.
+// A whole-game match is exactly the n/n case, not a separate rule.
+function completedCount(values, type) {
+    if (withinTolerance(values, type)) return values.length;
+
+    const sorted = values.slice().sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+    const prefix = [0n];
+    for (const x of sorted) prefix.push(prefix[prefix.length - 1] + x);
+
+    for (let size = sorted.length - 1; size >= 2; size--) {
+        const n = BigInt(size);
+        const limit = TOLERANCE_NUMERATOR * n * n * type.modulus;
+        for (let i = 0; i + size <= sorted.length; i++) {
+            const end = i + size;
+            const sum = prefix[end] - prefix[i];
+
+            // Split at the group's exact rational mean using integer comparisons.
+            let left = i, right = end;
+            while (left < right) {
+                const middle = (left + right) >> 1;
+                if (n * sorted[middle] <= sum) left = middle + 1;
+                else right = middle;
+            }
+            const below = sum * BigInt(left - i) - n * (prefix[left] - prefix[i]);
+            const deviation = 2n * below;
+            if (deviation * TOLERANCE_DENOMINATOR <= limit) return size;
+        }
+    }
+    return 1;
+}
+
+// Construct a hidden witness with at most HIDDEN_STEPS moves per row.
+// Never hand the player a board which already satisfies the win condition.
+function generateRows(type, count, random = randomBelow) {
+    function pickStep() {
+        const { lower, upper } = stepBounds(type);
+        return lower + 2n * random((upper - lower) / 2n + 1n);
+    }
+
+    for (let attempt = 0; attempt < 64; attempt++) {
+        const goal = type.min + random(type.modulus);
+        const rows = Array.from({ length: count }, () => {
+            const q = pickStep();
+            const k = random(2n * HIDDEN_STEPS + 1n) - HIDDEN_STEPS;
+            return { v: wrap(goal - k * q, type), q, z: 0n };
+        });
+        if (!withinTolerance(rows.map(row => row.v), type)) return rows;
+    }
+
+    // A bounded, deterministic fallback: two separated groups, solvable in one
+    // move per row in the second group. Even one-bit types remain playable.
+    const q = stepBounds(type).upper;
+    return Array.from({ length: count }, (_, i) => ({
+        v: i < Math.floor(count / 2) ? type.min : wrap(type.min - q, type),
+        q,
+        z: 0n
+    }));
+}
+
+// Small integers use decimal notation; larger values use four significant digits.
+// This never converts a large integer to Number.
+function formatScientific(x) {
+    if (abs(x) < 1000000n) return x.toString();
+    const sign = x < 0n ? "-" : "";
+    const digits = abs(x).toString();
+    let exponent = digits.length - 1;
+    let mantissa = BigInt(digits.slice(0, 4).padEnd(4, "0"));
+    if (digits.length > 4 && digits.charCodeAt(4) >= 53) mantissa++;
+    if (mantissa === 10000n) {
+        mantissa = 1000n;
+        exponent++;
+    }
+    const s = mantissa.toString();
+    return sign + s[0] + "." + s.slice(1) + "e" + exponent;
+}
+
+function levelReward(type, count) {
+    return 10n * BigInt(count) * BigInt(1 + Math.log2(type.bits));
+}
+
+function parseInteger(text, minimum, maximum) {
+    const value = text.trim();
+    if (!/^\d+$/.test(value)) return null;
+    const integer = Number(value);
+    return Number.isSafeInteger(integer) && integer >= minimum && integer <= maximum
+        ? integer : null;
+}
+
+function isPowerOfTwo(n) {
+    return n !== null && n > 0 && (n & (n - 1)) === 0;
+}
+
+function cubic(t, a, b) {
+    const s = 1 - t;
+    return 3 * s * s * t * a + 3 * s * t * t * b + t * t * t;
+}
+
+// Solve the x component of cubic-bezier(.22, 1, .36, 1), then obtain y.
+function easeOut(t) {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 24; i++) {
+        const mid = (lo + hi) / 2;
+        if (cubic(mid, .22, .36) < t) lo = mid;
+        else hi = mid;
+    }
+    return cubic((lo + hi) / 2, 1, 1);
+}
+
+function interpolate(start, target, elapsed, duration = ANIMATION_MS) {
+    if (elapsed <= 0) return start;
+    if (elapsed >= duration) return target;
+    const fraction = BigInt(Math.round(easeOut(elapsed / duration) * Number(VISUAL_SCALE)));
+    return start + (target - start) * fraction / VISUAL_SCALE;
+}
+
+// The coordinate is lifted to an unbounded line and measured in fixed-point
+// units. Alternating the palette at every full period makes the boundary
+// transition continuous in pixel coverage, for positive AND negative wraps.
+function visualGeometry(position, type) {
+    const period = type.modulus * VISUAL_SCALE;
+    const cycle = floorDiv(position, period);
+    const residue = mod(position, period);
+    const span = (type.modulus - 1n) * VISUAL_SCALE;
+    const fill = clamp(residue, 0n, span) * RATIO_SCALE / span;
+    return {
+        inverted: mod(cycle, 2n) === 1n,
+        percent: Number(fill) / Number(RATIO_SCALE / 100n)
+    };
+}
+
+function interfaceLanguage(language) {
+    return /^zh(?:-|$)/i.test(language) ? "zh-CN" : "en";
+}
+
+const translations = {
+    en: {
+        rows: "Rows",
+        refresh: "Refresh",
+        next: "Next",
+        score: "Score",
+        invalidBits: "Invalid bit width",
+        invalidCount: "Invalid row count",
+        toggleSign: "Switch between signed and unsigned integers",
+        bitWidth: "Bit width",
+        bitRange: "Power of two, from 1 to 1024",
+        rowRange: "2 to 30",
+        completedRows: "Completed rows",
+        value: x => "Value " + x,
+        offset: x => "Offset " + x,
+        increase: i => "Increase row " + i,
+        decrease: i => "Decrease row " + i,
+        aligned: (n, total) => n + " of " + total + " rows aligned",
+        completed: (gain, total) => "Completed. Score increased by " + gain + ". Total score " + total + "."
+    },
+    "zh-CN": {
+        rows: "行数",
+        refresh: "刷新",
+        next: "继续",
+        score: "分值",
+        invalidBits: "位宽无效",
+        invalidCount: "行数无效",
+        toggleSign: "切换有符号与无符号整数",
+        bitWidth: "位宽",
+        bitRange: "1 至 1024 之间的二次幂",
+        rowRange: "2 至 30 行",
+        completedRows: "已对齐行数",
+        value: x => "数值 " + x,
+        offset: x => "系数 " + x,
+        increase: i => "增加第 " + i + " 行的系数",
+        decrease: i => "减少第 " + i + " 行的系数",
+        aligned: (n, total) => "已对齐 " + n + " 行，共 " + total + " 行",
+        completed: (gain, total) => "过关。获得 " + gain + " 分，累计分值 " + total + "。"
+    }
+};
+
+const language = interfaceLanguage(navigator.language || navigator.languages?.[0] || "en");
+const ui = translations[language];
+
+// Project the old painted boundary into the new type. If its palette is
+// inverted, use the nearer neighboring period so Refresh still wraps
+// continuously instead of instantly inverting the entire bar.
+function refreshOrigin(oldRow, oldType, newRow, newType) {
+    if (!oldRow) return 0n;
+    const oldPeriod = oldType.modulus * VISUAL_SCALE;
+    const oldSpan = (oldType.modulus - 1n) * VISUAL_SCALE;
+    const newPeriod = newType.modulus * VISUAL_SCALE;
+    const newSpan = (newType.modulus - 1n) * VISUAL_SCALE;
+    const oldResidue = clamp(mod(oldRow.visual, oldPeriod), 0n, oldSpan);
+    const projected = oldResidue * newSpan / oldSpan;
+    const inverted = mod(floorDiv(oldRow.visual, oldPeriod), 2n) === 1n;
+    if (!inverted) return projected;
+    const target = unwrapped(newRow, newType) * VISUAL_SCALE;
+    const lower = projected - newPeriod;
+    const upper = projected + newPeriod;
+    return abs(target - lower) <= abs(target - upper) ? lower : upper;
+}
+
+const $ = id => document.getElementById(id);
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+// Theme colors are interpolated independently of game and score animation.
+// The head's initial data-theme attribute prevents a first-paint flash.
+const THEME_DURATION = 420;
+const THEME_CHECK_INTERVAL = 30000;
+const THEME_SURFACES = {
+    page: ["#ffffff", "#181818"],
+    surface: ["#ffffff", "#202020"],
+    border: ["#d8d8d8", "#454545"],
+    hover: ["#f2f2f2", "#292929"],
+    "hover-border": ["#b3b3b3", "#626262"],
+    active: ["#e5e5e5", "#353535"],
+    focus: ["#666666", "#aaaaaa"],
+    "input-focus": ["#aaaaaa", "#777777"],
+    invalid: ["#cc5555", "#d67878"],
+    filled: ["#484848", "#aaaaaa"],
+    empty: ["#f0f1f2", "#303030"],
+    next: ["#dcf0dd", "#283e2c"],
+    "next-border": ["#b5d8b8", "#405e44"],
+    "next-hover": ["#cbe7cd", "#304a35"],
+    "next-hover-border": ["#9cc7a0", "#527456"]
+};
+const THEME_FOREGROUNDS = {
+    text: ["#242424", "#e8e8e8"],
+    label: ["#606060", "#aaaaaa"],
+    muted: ["#757575", "#aaaaaa"],
+    "control-text": ["#242424", "#e8e8e8"],
+    "on-filled": ["#ffffff", "#1a1a1a"],
+    "on-empty": ["#333333", "#ededed"],
+    "next-text": ["#355a39", "#b4d9b7"],
+    gain: ["#4d8054", "#8bbf91"]
+};
+
+function isNightTime(date) {
+    const h = date.getHours();
+    return h >= 20 || h < 6;
+}
+
+function timeToThemeBoundary(date) {
+    const next = new Date(date.getTime());
+    const h = date.getHours();
+    if (h < 6) next.setHours(6, 0, 0, 0);
+    else if (h < 20) next.setHours(20, 0, 0, 0);
+    else {
+        next.setDate(next.getDate() + 1);
+        next.setHours(6, 0, 0, 0);
+    }
+    return Math.max(1, next.getTime() - date.getTime());
+}
+
+function hexRGB(hex) {
+    return [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16));
+}
+
+function mixRGB(a, b, t) {
+    const start = hexRGB(a), end = hexRGB(b);
+    return start.map((channel, i) => Math.round(channel + (end[i] - channel) * t));
+}
+
+function themeColors(progress) {
+    const colors = {};
+    for (const [key, [a, b]] of Object.entries(THEME_SURFACES)) {
+        colors[key] = mixRGB(a, b, progress);
+    }
+    // Cross-fade foregrounds continuously too. A hard switch to black or
+    // white when a contrast threshold is crossed causes noticeable flicker.
+    // Mid-transition text may briefly have reduced contrast, but never jumps.
+    for (const [key, [a, b]] of Object.entries(THEME_FOREGROUNDS)) {
+        colors[key] = mixRGB(a, b, progress);
+    }
+    return colors;
+}
+
+function paintTheme(progress) {
+    for (const [key, channels] of Object.entries(themeColors(progress))) {
+        document.documentElement.style.setProperty("--" + key, "rgb(" + channels.join(",") + ")");
+    }
+}
+
+let themeAutomatic = true;
+let themeTimer = null;
+let themeFrame = 0;
+let themeProgress = isNightTime(new Date()) ? 1 : 0;
+let themeTarget = themeProgress;
+
+function finishTheme(target) {
+    themeProgress = target;
+    paintTheme(target);
+    document.documentElement.setAttribute("data-theme", target === 1 ? "night" : "day");
+    document.documentElement.classList.remove("theme-transition");
+    themeFrame = 0;
+}
+
+function setTheme(night, animate = true) {
+    const target = night ? 1 : 0;
+    if (animate && target === themeTarget) return;
+    themeTarget = target;
+    if (themeFrame) cancelAnimationFrame(themeFrame);
+    themeFrame = 0;
+    if (!animate || reducedMotion.matches || themeProgress === target) {
+        finishTheme(target);
+        return;
+    }
+
+    // Reverse from the currently painted palette rather than starting over.
+    const from = themeProgress;
+    const duration = Math.max(100, THEME_DURATION * Math.abs(target - from));
+    const started = performance.now();
+    document.documentElement.classList.add("theme-transition");
+    function tick(now) {
+        if (reducedMotion.matches || now - started >= duration) {
+            finishTheme(target);
+            return;
+        }
+        const t = Math.max(0, (now - started) / duration);
+        themeProgress = from + (target - from) * (t * t * (3 - 2 * t));
+        paintTheme(themeProgress);
+        themeFrame = requestAnimationFrame(tick);
+    }
+    themeFrame = requestAnimationFrame(tick);
+}
+
+function clearThemeTimer() {
+    if (themeTimer !== null) clearTimeout(themeTimer);
+    themeTimer = null;
+}
+
+function checkAutomaticTheme() {
+    if (!themeAutomatic) return;
+    clearThemeTimer();
+    const now = new Date();
+    setTheme(isNightTime(now));
+    // Schedule the exact next boundary, with a bounded watchdog interval
+    // so changes to the local system clock are noticed as well.
+    themeTimer = setTimeout(checkAutomaticTheme, Math.min(THEME_CHECK_INTERVAL, timeToThemeBoundary(now)));
+}
+
+function initializeTheme() {
+    setTheme(isNightTime(new Date()), false);
+    checkAutomaticTheme();
+    window.addEventListener("focus", checkAutomaticTheme);
+    window.addEventListener("pageshow", checkAutomaticTheme);
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") checkAutomaticTheme();
+    });
+    document.addEventListener("keydown", event => {
+        if (event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey
+            || typeof event.key !== "string" || event.key.toLowerCase() !== "z") return;
+        event.preventDefault();
+        themeAutomatic = false;
+        clearThemeTimer();
+        setTheme(themeTarget === 0);
+    });
+}
+
+const elements = {
+    sign: $("sign"),
+    rowsLabel: $("rows-label"),
+    scoreLabel: $("score-label"),
+    bits: $("bits"),
+    count: $("count"),
+    progress: $("progress"),
+    advance: $("advance"),
+    rows: $("rows"),
+    score: $("score"),
+    gain: $("gain"),
+    status: $("status"),
+    announcement: $("score-announcement")
+};
+
+function localizeInterface() {
+    document.documentElement.lang = language;
+    elements.rowsLabel.textContent = ui.rows;
+    elements.scoreLabel.textContent = ui.score;
+    elements.sign.setAttribute("aria-label", ui.toggleSign);
+    elements.bits.setAttribute("aria-label", ui.bitWidth);
+    elements.bits.title = ui.bitRange;
+    elements.count.title = ui.rowRange;
+    elements.progress.setAttribute("aria-label", ui.completedRows);
+    elements.rows.setAttribute("aria-label", ui.rows);
+}
+
+let pendingSigned = true;
+let game = null;
+let score = 0n;
+let shownScore = 0n;
+let animationFrame = 0;
+let scoreFrame = 0;
+
+function pendingConfiguration() {
+    const bits = parseInteger(elements.bits.value, 1, MAX_BITS);
+    const count = parseInteger(elements.count.value, MIN_ROWS, MAX_ROWS);
+    const bitsValid = isPowerOfTwo(bits);
+    elements.bits.setAttribute("aria-invalid", String(!bitsValid));
+    elements.count.setAttribute("aria-invalid", String(count === null));
+    elements.advance.disabled = !bitsValid || count === null;
+    elements.status.textContent = !bitsValid ? ui.invalidBits : count === null ? ui.invalidCount : "";
+    if (!bitsValid || count === null) return null;
+    return { type: integerType(bits, pendingSigned), count };
+}
+
+function element(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
+}
+
+function paintRow(row, type) {
+    const { inverted, percent } = visualGeometry(row.visual, type);
+    row.ui.bar.style.setProperty("--position", percent + "%");
+    row.ui.bar.classList.toggle("inverted", inverted);
+}
+
+// Each column contains the actual old and new glyphs only, never intermediate
+// digits. Two identical layers share the same offsets so negative-space
+// clipping remains exact even while a digit is moving.
+const canRoll = char => char === " " || /^[0-9]$/.test(char);
+
+function digitLayer() {
+    return element("span", "digit");
+}
+
+function paintGlyph(glyph, y) {
+    glyph.y = y;
+    const transform = y === 0 ? "" : "translateY(" + y + "px)";
+    const distance = Math.min(1, Math.abs(y) / DIGIT_HEIGHT);
+    const opacity = String(1 - distance * distance);
+    glyph.right.style.transform = glyph.left.style.transform = transform;
+    glyph.right.style.opacity = glyph.left.style.opacity = opacity;
+}
+
+function newGlyph(char, from, to = from) {
+    const glyph = {
+        char, from, to, y: from,
+        right: element("span", "reel-glyph", char),
+        left: element("span", "reel-glyph", char)
+    };
+    paintGlyph(glyph, from);
+    return glyph;
+}
+
+function placeGlyphs(digit, glyphs) {
+    digit.glyphs = glyphs;
+    digit.right.replaceChildren(...glyphs.map(glyph => glyph.right));
+    digit.left.replaceChildren(...glyphs.map(glyph => glyph.left));
+}
+
+function settleDigit(digit, target) {
+    digit.target = target;
+    digit.motion = null;
+    digit.right.classList.remove("rolling");
+    digit.left.classList.remove("rolling");
+    placeGlyphs(digit, [newGlyph(target, 0)]);
+}
+
+function createDigit() {
+    const digit = { right: digitLayer(), left: digitLayer() };
+    settleDigit(digit, " ");
+    return digit;
+}
+
+function retargetDigit(digit, target, direction, now, duration) {
+    if (direction === 0n || reducedMotion.matches) {
+        if (digit.target !== target || digit.motion) settleDigit(digit, target);
+        return;
+    }
+    if (digit.target === target) return;
+
+    // On rapid retargeting, keep the most visible glyph at its currently
+    // painted position instead of jumping back to the last logical value.
+    const anchor = digit.glyphs.reduce((a, b) => Math.abs(b.y) < Math.abs(a.y) ? b : a);
+    if (!canRoll(anchor.char) || !canRoll(target)) {
+        settleDigit(digit, target);
+        return;
+    }
+
+    digit.target = target;
+    if (anchor.char === target) {
+        if (anchor.y === 0) {
+            settleDigit(digit, target);
+            return;
+        }
+        placeGlyphs(digit, [newGlyph(target, anchor.y, 0)]);
+    } else {
+        const travel = direction > 0n ? DIGIT_HEIGHT : -DIGIT_HEIGHT;
+        placeGlyphs(digit, [
+            newGlyph(anchor.char, anchor.y, -travel),
+            newGlyph(target, anchor.y + travel, 0)
+        ]);
+    }
+    digit.motion = { startTime: now, duration };
+    digit.right.classList.add("rolling");
+    digit.left.classList.add("rolling");
+}
+
+// The sign is not a digit reel. It is independently faded in and out;
+// when its horizontal anchor changes, it relocates only while transparent.
+function paintSign(sign, width, opacity) {
+    sign.width = width;
+    sign.opacity = opacity;
+    const offset = width * DIGIT_WIDTH + "px";
+    sign.right.style.setProperty("--sign-offset", offset);
+    sign.left.style.setProperty("--sign-offset", offset);
+    sign.right.style.opacity = sign.left.style.opacity = String(opacity);
+}
+
+function createSign() {
+    const sign = {
+        right: element("span", "value-sign", "-"),
+        left: element("span", "value-sign", "-"),
+        targetVisible: false,
+        targetWidth: 0,
+        motion: null
+    };
+    paintSign(sign, 0, 0);
+    return sign;
+}
+
+function retargetSign(sign, visible, width, direction, now, duration) {
+    if (direction === 0n || reducedMotion.matches) {
+        sign.targetVisible = visible;
+        sign.targetWidth = width;
+        sign.motion = null;
+        paintSign(sign, width, visible ? 1 : 0);
+        return;
+    }
+    if (sign.targetVisible === visible && sign.targetWidth === width) return;
+    sign.targetVisible = visible;
+    sign.targetWidth = width;
+
+    const targetOpacity = visible ? 1 : 0;
+    if (sign.opacity === 0) paintSign(sign, width, 0);
+    if (sign.opacity === targetOpacity && (!visible || sign.width === width)) {
+        sign.motion = null;
+        paintSign(sign, width, targetOpacity);
+        return;
+    }
+
+    sign.motion = {
+        startTime: now,
+        duration,
+        fromWidth: sign.width,
+        toWidth: width,
+        fromOpacity: sign.opacity,
+        toOpacity: targetOpacity,
+        relocate: visible && sign.opacity > 0 && sign.width !== width
+    };
+}
+
+function animateSign(sign, now) {
+    const motion = sign.motion;
+    if (!motion) return false;
+    const elapsed = now - motion.startTime;
+    if (reducedMotion.matches || elapsed >= motion.duration) {
+        sign.motion = null;
+        paintSign(sign, motion.toWidth, motion.toOpacity);
+        return false;
+    }
+    const t = Math.max(0, elapsed / motion.duration);
+    if (motion.relocate) {
+        // Fade the old sign to zero before moving it next to the new magnitude.
+        if (t < .5) paintSign(sign, motion.fromWidth, motion.fromOpacity * (1 - easeOut(2 * t)));
+        else paintSign(sign, motion.toWidth, motion.toOpacity * easeOut(2 * t - 1));
+    } else {
+        const opacity = motion.fromOpacity + (motion.toOpacity - motion.fromOpacity) * easeOut(t);
+        paintSign(sign, motion.fromWidth, opacity);
+    }
+    return true;
+}
+
+function mountDigitLayers(row) {
+    const ordered = row.digits.slice().reverse();
+    row.ui.rightText.replaceChildren(row.sign.right, ...ordered.map(digit => digit.right));
+    row.ui.leftText.replaceChildren(row.sign.left, ...ordered.map(digit => digit.left));
+}
+
+function trimDigits(row) {
+    if (!row.digits.some(digit => digit.motion) && row.digits.length > row.magnitudeValue.length) {
+        row.digits.length = row.magnitudeValue.length;
+        return true;
+    }
+    return false;
+}
+
+function updateNumber(row, display, direction, now, duration) {
+    row.displayValue = display;
+    const negative = display.startsWith("-");
+    const magnitude = negative ? display.slice(1) : display;
+    row.magnitudeValue = magnitude;
+    retargetSign(row.sign, negative, magnitude.length, direction, now, duration);
+    let rebuild = false;
+    while (row.digits.length < magnitude.length) {
+        row.digits.push(createDigit());
+        rebuild = true;
+    }
+    for (let i = 0; i < row.digits.length; i++) {
+        // Align from the right even when a sign, exponent, or digit is added.
+        retargetDigit(row.digits[i], magnitude[magnitude.length - 1 - i] || " ", direction, now, duration);
+    }
+    if (trimDigits(row)) rebuild = true;
+    if (rebuild) mountDigitLayers(row);
+}
+
+function animateDigits(row, now) {
+    let pending = false;
+    for (const digit of row.digits) {
+        if (!digit.motion) continue;
+        const elapsed = now - digit.motion.startTime;
+        if (reducedMotion.matches || elapsed >= digit.motion.duration) {
+            settleDigit(digit, digit.target);
+        } else {
+            const fraction = easeOut(elapsed / digit.motion.duration);
+            for (const glyph of digit.glyphs) {
+                paintGlyph(glyph, glyph.from + (glyph.to - glyph.from) * fraction);
+            }
+            pending = true;
+        }
+    }
+    if (trimDigits(row)) mountDigitLayers(row);
+    if (animateSign(row.sign, now)) pending = true;
+    return pending;
+}
+
+function updateRowText(row, type, direction = 0n, now = performance.now(), duration = ANIMATION_MS) {
+    const value = rowValue(row, type);
+    const exact = value.toString();
+    const display = formatScientific(value);
+    updateNumber(row, display, direction, now, duration);
+    row.ui.bar.title = exact;
+    row.ui.bar.setAttribute("aria-label", ui.value(exact));
+    const counter = row.z.toString();
+    row.ui.counterText.textContent = counter;
+    row.ui.counter.title = counter;
+    row.ui.counter.setAttribute("aria-label", ui.offset(counter));
+    row.ui.counter.classList.toggle("compact", counter.length > 3);
+}
+
+function mountRows(currentGame, previousGame = null) {
+    const fragment = document.createDocumentFragment();
+    const now = performance.now();
+    currentGame.rows.forEach((row, index) => {
+        const line = element("div", "row");
+        line.setAttribute("role", "listitem");
+
+        const bar = element("div", "bar");
+        bar.setAttribute("role", "img");
+        const fill = element("div", "fill");
+        const rightText = element("span", "value");
+        const leftText = element("span", "value value-left");
+        rightText.setAttribute("aria-hidden", "true");
+        leftText.setAttribute("aria-hidden", "true");
+        bar.append(fill, rightText, leftText);
+
+        const counter = element("div", "counter");
+        const counterText = element("span");
+        counter.append(counterText);
+
+        const plus = element("button", "", "+");
+        const minus = element("button", "", "−");
+        plus.type = minus.type = "button";
+        plus.setAttribute("aria-label", ui.increase(index + 1));
+        minus.setAttribute("aria-label", ui.decrease(index + 1));
+        plus.addEventListener("click", () => step(currentGame, index, 1n));
+        minus.addEventListener("click", () => step(currentGame, index, -1n));
+
+        row.ui = { bar, rightText, leftText, counter, counterText, plus, minus };
+        const target = unwrapped(row, currentGame.type) * VISUAL_SCALE;
+        const old = previousGame?.rows[index];
+        row.visual = previousGame ? refreshOrigin(old, previousGame.type, row, currentGame.type) : target;
+        row.motion = null;
+        // Refresh and Next display the new number immediately. Only the
+        // progress bar retains and animates from its old visual boundary.
+        row.digits = [];
+        row.sign = createSign();
+        row.displayValue = "";
+        row.magnitudeValue = "";
+
+        updateRowText(row, currentGame.type, 0n, now);
+        if (previousGame) moveRow(row, currentGame.type, now, REFRESH_ANIMATION_MS);
+        paintRow(row, currentGame.type);
+        line.append(bar, counter, plus, minus);
+        fragment.append(line);
+    });
+    elements.rows.replaceChildren(fragment);
+    if (!animationFrame && currentGame.rows.some(row => row.sign.motion || row.digits.some(digit => digit.motion))) {
+        animationFrame = requestAnimationFrame(animationTick);
+    }
+}
+
+function animationTick(now) {
+    animationFrame = 0;
+    const currentGame = game;
+    if (!currentGame) return;
+    let pending = false;
+
+    for (const row of currentGame.rows) {
+        const motion = row.motion;
+        if (motion) {
+            const elapsed = now - motion.startTime;
+            if (reducedMotion.matches || elapsed >= motion.duration) {
+                row.visual = motion.to;
+                row.motion = null;
+            } else {
+                row.visual = interpolate(motion.from, motion.to, elapsed, motion.duration);
+                pending = true;
+            }
+            paintRow(row, currentGame.type);
+        }
+        if (animateDigits(row, now)) pending = true;
+    }
+    if (pending) animationFrame = requestAnimationFrame(animationTick);
+}
+
+function moveRow(row, type, now, duration = ANIMATION_MS) {
+    const target = unwrapped(row, type) * VISUAL_SCALE;
+    if (reducedMotion.matches || row.visual === target) {
+        row.visual = target;
+        row.motion = null;
+        paintRow(row, type);
+        return;
+    }
+    row.motion = {
+        from: row.visual,
+        to: target,
+        startTime: now,
+        duration
+    };
+    if (!animationFrame) animationFrame = requestAnimationFrame(animationTick);
+}
+
+function animateScore(target, gain) {
+    if (scoreFrame) cancelAnimationFrame(scoreFrame);
+    elements.gain.textContent = "+" + gain;
+    elements.gain.classList.remove("show");
+    // Re-trigger the small gain animation even across very fast wins.
+    void elements.gain.offsetWidth;
+    elements.gain.classList.add("show");
+
+    if (reducedMotion.matches) {
+        shownScore = target;
+        elements.score.textContent = target.toString();
+        scoreFrame = 0;
+        return;
+    }
+
+    const start = shownScore;
+    const startTime = performance.now();
+    function tick(now) {
+        const t = Math.max(0, Math.min(1, (now - startTime) / SCORE_ANIMATION_MS));
+        const eased = 1 - (1 - t) ** 3;
+        const fraction = BigInt(Math.round(eased * Number(VISUAL_SCALE)));
+        shownScore = t === 1 ? target : start + (target - start) * fraction / VISUAL_SCALE;
+        elements.score.textContent = shownScore.toString();
+        scoreFrame = t < 1 ? requestAnimationFrame(tick) : 0;
+    }
+    scoreFrame = requestAnimationFrame(tick);
+}
+
+function awardWin(currentGame) {
+    // A round has a single owner and can be awarded only once.
+    if (game !== currentGame || currentGame.won) return;
+    currentGame.won = true;
+    const gain = levelReward(currentGame.type, currentGame.rows.length);
+    score += gain;
+    elements.advance.textContent = ui.next;
+    elements.advance.classList.add("next");
+    for (const row of currentGame.rows) {
+        row.ui.plus.disabled = true;
+        row.ui.minus.disabled = true;
+    }
+    elements.announcement.textContent = ui.completed(gain, score);
+    animateScore(score, gain);
+}
+
+function updateProgress(currentGame, canAward) {
+    const values = currentGame.rows.map(row => rowValue(row, currentGame.type));
+    const completed = completedCount(values, currentGame.type);
+    elements.progress.textContent = completed + "/" + values.length;
+    elements.progress.setAttribute("aria-label", ui.aligned(completed, values.length));
+    if (canAward && completed === values.length) awardWin(currentGame);
+}
+
+function step(currentGame, index, delta) {
+    if (game !== currentGame || currentGame.won) return;
+    const row = currentGame.rows[index];
+    row.z += delta;
+    const now = performance.now();
+    updateRowText(row, currentGame.type, delta, now);
+    moveRow(row, currentGame.type, now);
+    if (!animationFrame && (row.sign.motion || row.digits.some(digit => digit.motion))) {
+        animationFrame = requestAnimationFrame(animationTick);
+    }
+    updateProgress(currentGame, true);
+}
+
+function startGame() {
+    const config = pendingConfiguration();
+    if (!config) return;
+    if (animationFrame) cancelAnimationFrame(animationFrame);
+    animationFrame = 0;
+
+    const previousGame = game;
+    game = {
+        type: config.type,
+        rows: generateRows(config.type, config.count),
+        won: false
+    };
+    elements.advance.textContent = ui.refresh;
+    elements.advance.classList.remove("next");
+    mountRows(game, previousGame);
+    updateProgress(game, false);
+}
+
+elements.sign.addEventListener("click", () => {
+    pendingSigned = !pendingSigned;
+    elements.sign.textContent = pendingSigned ? "int" : "uint";
+    elements.sign.setAttribute("aria-pressed", String(!pendingSigned));
+});
+elements.bits.addEventListener("input", pendingConfiguration);
+elements.count.addEventListener("input", pendingConfiguration);
+elements.advance.addEventListener("click", startGame);
+localizeInterface();
+initializeTheme();
+startGame();
+</script>
+</body>
+</html>
