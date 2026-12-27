@@ -115,10 +115,8 @@
     button:not(:disabled):hover { background: var(--hover); border-color: var(--hover-border); }
     button:not(:disabled):active { background: var(--active); }
     button:disabled { opacity: .45; cursor: default; }
-    button:focus-visible {
-        outline: 2px solid var(--focus);
-        outline-offset: 2px;
-    }
+    button:focus { outline: none; }
+    button:focus-visible { border-color: var(--focus); }
     input {
         width: 48px;
         padding: 0 5px;
@@ -150,6 +148,10 @@
     }
     .bar {
         --position: 0%;
+        /* Always retain a tiny visible boundary at either extreme. This
+           distinguishes min and max even when a wrap inverts the palette. */
+        --edge: min(3px, 8%);
+        --paint-position: clamp(var(--edge), var(--position), calc(100% - var(--edge)));
         position: relative;
         height: 32px;
         border-radius: 4px;
@@ -159,7 +161,7 @@
     .fill {
         position: absolute;
         inset: 0 auto 0 0;
-        width: var(--position);
+        width: var(--paint-position);
         background: var(--filled);
     }
     .value {
@@ -206,7 +208,7 @@
     }
     .value-left {
         color: var(--on-filled);
-        clip-path: inset(0 calc(100% - var(--position)) 0 0);
+        clip-path: inset(0 calc(100% - var(--paint-position)) 0 0);
     }
     .bar.inverted { background: var(--filled); }
     .bar.inverted .fill { background: var(--empty); }
